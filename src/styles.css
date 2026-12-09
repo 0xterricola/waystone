@@ -120,3 +120,20 @@ footer {
   letter-spacing: 1px;
   text-align: center;
 }
+
+/* Waystone controller focus */
+.cartridge.is-selected {
+  border-color: #a4d8bb;
+  background: #24342d;
+}
+
+.controller-status {
+  font-size: 12px;
+}
+
+.gamepad-hints {
+  color: #a4d8bb;
+  font: 13px monospace;
+  text-align: center;
+  margin-top: 24px;
+}

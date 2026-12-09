@@ -1,4 +1,10 @@
-import { StrictMode, useEffect, useState } from 'react';
+import {
+  StrictMode, useEffect, useState,
+  useRef, useLayoutEffect
+} from 'react';
+import {
+  useGamepad, type GamepadAction
+} from './input/gamepad';
 import { createRoot } from 'react-dom/client';
 import {
   useCombinedFirehose,
@@ -37,7 +43,7 @@ function Post({ cast }: { cast: Cast }) {
         @{profile?.username ?? cast.fid}
       </div>
       <div className="metadata">
-        {cast.network.toUpperCase()} ·{' '}
+
         {new Date(cast.ts).toLocaleString()}
       </div>
       <p>{cast.text}</p>
@@ -50,10 +56,14 @@ function Post({ cast }: { cast: Cast }) {
 
 function Reader({
   cartridge,
-  onEject
+  onEject,
+  controller
 }: {
   cartridge: Cartridge | 'live';
   onEject: () => void;
+  controller: {
+    current: ((action: InputAction) => void) | null
+  };
 }) {
   const feed = useCombinedFirehose();
   const source = cartridge === 'live'
@@ -108,6 +118,11 @@ function Reader({
 
     if (target) setSelectedHash(target.hash);
   }
+
+  useLayoutEffect(() => {
+    controller.current = dispatch;
+    return () => { controller.current = null; };
+  });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -189,6 +204,46 @@ function App() {
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [selection, setSelection] = useState(0);
+  const controller = useRef<
+    ((action: InputAction) => void) | null
+  >(null);
+
+  function handleGamepad(action: GamepadAction) {
+    if (active) {
+      if (action === 'back') {
+        setActive(null);
+      } else if (
+        action === 'next' || action === 'previous'
+      ) {
+        controller.current?.(action);
+      }
+      return;
+    }
+
+    if (busy) return;
+
+    if (action === 'next') {
+      setSelection(i => Math.min(library.length, i + 1));
+    } else if (action === 'previous') {
+      setSelection(i => Math.max(0, i - 1));
+    } else if (action === 'select') {
+      setActive(
+        selection === 0
+          ? 'live'
+          : library[selection - 1] ?? null
+      );
+    }
+  }
+
+  const connected = useGamepad(handleGamepad, !active);
+
+  useEffect(() => {
+    if (connected && !active) {
+      document.querySelector('.cartridge.is-selected')
+        ?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [selection, connected, active]);
 
   async function add() {
     setBusy(true);
@@ -212,31 +267,47 @@ function App() {
     <main className="console">
       <header>
         <h1>🐈‍⬛ WAYSTONE</h1>
-        <span>V0.1</span>
+        <span className="controller-status">
+          {connected ? '● CONTROLLER' : '○ KEYBOARD'} · V0.2
+        </span>
       </header>
 
       {active ? (
         <Reader
           cartridge={active}
           onEject={() => setActive(null)}
+          controller={controller}
         />
       ) : (
         <section className="library">
           <h2>CHOOSE YOUR PATH</h2>
 
           <button
-            className="cartridge"
-            onClick={() => setActive('live')}
+            className={
+              'cartridge' + (selection === 0 ? ' is-selected' : '')
+            }
+            onFocus={() => setSelection(0)}
+            onClick={() => {
+              setSelection(0);
+              setActive('live');
+            }}
           >
             <strong>◈ Live Feed</strong>
-            <small>Farcaster + Hypersnap</small>
+            <small>Explore the social web</small>
           </button>
 
           {library.map((c, i) => (
             <div className="slot" key={i}>
               <button
-                className="cartridge"
-                onClick={() => setActive(c)}
+                className={
+                  'cartridge' +
+                  (selection === i + 1 ? ' is-selected' : '')
+                }
+                onFocus={() => setSelection(i + 1)}
+                onClick={() => {
+                  setSelection(i + 1);
+                  setActive(c);
+                }}
               >
                 <strong>▣ {c.name}</strong>
                 <small>{c.accounts.length} accounts</small>
@@ -250,7 +321,7 @@ function App() {
           <textarea
             value={input}
             onChange={e => setInput(e.target.value)}
-            placeholder="Paste a TabbyCats list URL or caster-list JSON"
+            placeholder="Paste a cartridge link or JSON"
           />
 
           <button disabled={busy || !input.trim()} onClick={add}>
@@ -261,8 +332,16 @@ function App() {
         </section>
       )}
 
+      {connected && (
+        <div className="gamepad-hints">
+          {active
+            ? 'D-PAD / L1 / R1 Navigate · ○ Return'
+            : 'D-PAD Navigate · ✕ Select'}
+        </div>
+      )}
+
       <footer>
-        DECENTRALIZED SOCIAL READER · TABBYCATS DERIVATIVE
+        Find your people. Choose your path.
       </footer>
     </main>
   );

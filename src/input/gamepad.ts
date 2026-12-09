@@ -1,0 +1,168 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+export type GamepadAction =
+  | 'next'
+  | 'previous'
+  | 'select'
+  | 'back';
+
+const DEAD_ZONE = 0.55;
+const RELEASE_ZONE = 0.35;
+const REPEAT_DELAY = 350;
+const REPEAT_INTERVAL = 130;
+
+export function useGamepad(
+  onAction: (action: GamepadAction) => void,
+  allowRepeat = true
+) {
+  const callback = useRef(onAction);
+  const repeatEnabled = useRef(allowRepeat);
+  const [connected, setConnected] = useState(false);
+
+  useLayoutEffect(() => {
+    callback.current = onAction;
+    repeatEnabled.current = allowRepeat;
+  }, [onAction, allowRepeat]);
+
+  useEffect(() => {
+    let frame = 0;
+    let controllerIndex: number | null = null;
+    let armed = false;
+    let previousSelect = false;
+    let previousBack = false;
+    let direction = 0;
+    let stick = 0;
+    let repeatAt = 0;
+
+    function reset() {
+      armed = false;
+      previousSelect = false;
+      previousBack = false;
+      direction = 0;
+      stick = 0;
+      repeatAt = 0;
+    }
+
+    function poll(now: number) {
+      frame = requestAnimationFrame(poll);
+
+      const pads = Array.from(
+        navigator.getGamepads?.() ?? []
+      );
+
+      const available = pads.filter(
+        (p): p is Gamepad =>
+          !!p && p.connected && p.mapping === 'standard'
+      );
+
+      const pad =
+        available.find(p => p.index === controllerIndex)
+        ?? available[0];
+
+      setConnected(!!pad);
+
+      if (!pad) {
+        controllerIndex = null;
+        reset();
+        return;
+      }
+
+      if (controllerIndex !== pad.index) {
+        controllerIndex = pad.index;
+        reset();
+      }
+
+      if (
+        document.visibilityState !== 'visible' ||
+        !document.hasFocus()
+      ) {
+        reset();
+        return;
+      }
+
+      const pressed = (i: number) =>
+        !!pad.buttons[i]?.pressed;
+
+      const select = pressed(0);
+      const back = pressed(1);
+
+      const x = pad.axes[0] ?? 0;
+      const y = pad.axes[1] ?? 0;
+      const axis = Math.abs(x) > Math.abs(y) ? x : y;
+
+      const threshold = stick === 0
+        ? DEAD_ZONE
+        : RELEASE_ZONE;
+
+      stick = Math.abs(axis) >= threshold
+        ? Math.sign(axis)
+        : 0;
+
+      const forward =
+        pressed(13) || pressed(15) || pressed(5);
+
+      const backward =
+        pressed(12) || pressed(14) || pressed(4);
+
+      const nextDirection = forward && backward
+        ? 0
+        : forward ? 1 : backward ? -1 : stick;
+
+      // Require neutral input after connection or focus loss.
+      if (!armed) {
+        if (
+          !select && !back &&
+          !forward && !backward && stick === 0
+        ) armed = true;
+        return;
+      }
+
+      const selectEdge = select && !previousSelect;
+      const backEdge = back && !previousBack;
+
+      previousSelect = select;
+      previousBack = back;
+
+      if (backEdge || selectEdge) {
+        callback.current(backEdge ? 'back' : 'select');
+        direction = 0;
+        repeatAt = 0;
+        return;
+      }
+
+      if (nextDirection === 0) {
+        direction = 0;
+        repeatAt = 0;
+        return;
+      }
+
+      if (
+        nextDirection !== direction ||
+        (repeatEnabled.current && now >= repeatAt)
+      ) {
+        const first = nextDirection !== direction;
+        direction = nextDirection;
+        repeatAt = now + (
+          first ? REPEAT_DELAY : REPEAT_INTERVAL
+        );
+
+        callback.current(
+          direction > 0 ? 'next' : 'previous'
+        );
+      }
+    }
+
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', reset);
+
+    frame = requestAnimationFrame(poll);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('blur', reset);
+      document.removeEventListener('visibilitychange', reset);
+    };
+  }, []);
+
+  return connected;
+}
