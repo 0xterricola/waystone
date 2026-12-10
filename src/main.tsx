@@ -140,6 +140,9 @@ function Reader({
     useState<string | null>(null);
 
   const [initializing, setInitializing] = useState(true);
+  const knownHashes = useRef(new Set<string>());
+  const [unreadHashes, setUnreadHashes] =
+    useState<Set<string>>(() => new Set());
 
   const index = initializing
     ? 0
@@ -149,6 +152,56 @@ function Reader({
       );
 
   const cast = shown[index];
+
+  useEffect(() => {
+    const liveHashes = new Set(feed.casts.map(c => c.hash));
+    const visibleHashes = new Set(shown.map(c => c.hash));
+    const arrivals: string[] = [];
+
+    for (const item of shown) {
+      if (
+        !initializing &&
+        !knownHashes.current.has(item.hash) &&
+        liveHashes.has(item.hash) &&
+        !history.loading &&
+        item.hash !== cast?.hash &&
+        (!cast || item.ts >= cast.ts)
+      ) {
+        arrivals.push(item.hash);
+      }
+
+      knownHashes.current.add(item.hash);
+    }
+
+    setUnreadHashes(previous => {
+      const next = new Set(previous);
+
+      for (const hash of next) {
+        if (
+          !visibleHashes.has(hash) ||
+          hash === cast?.hash
+        ) {
+          next.delete(hash);
+        }
+      }
+
+      for (const hash of arrivals) {
+        next.add(hash);
+      }
+
+      if (
+        next.size === previous.size &&
+        [...next].every(hash => previous.has(hash))
+      ) {
+        return previous;
+      }
+
+      return next;
+    });
+  }, [
+    shown, feed.casts, cast?.hash, cast?.ts,
+    initializing, history.loading
+  ]);
 
   useEffect(() => {
     if (!cast) return;
@@ -177,6 +230,8 @@ function Reader({
     }
 
     if (action === 'latest') {
+      setUnreadHashes(new Set());
+
       if (shown[0]) {
         setSelectedHash(shown[0].hash);
         setInitializing(false);
@@ -238,12 +293,12 @@ function Reader({
           ? 'LOADING HISTORY'
           : feed.status.toUpperCase()}</span>
         <span className="reader-position">
-          {!initializing && index > 0 && (
+          {!initializing && unreadHashes.size > 0 && (
             <button
               className="newer-posts"
               onClick={() => dispatch('latest')}
             >
-              △ {index} newer
+              △ {unreadHashes.size} new
             </button>
           )}
           <span>{cast ? index + 1 : 0}/{shown.length}</span>
