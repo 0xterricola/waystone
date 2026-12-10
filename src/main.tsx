@@ -1,3 +1,4 @@
+import { AUDIO_PALETTES } from './audio/palettes';
 import {
   findDuplicateCartridge, importCartridgeFile
 } from './cartridges/cartridge';
@@ -37,7 +38,11 @@ import { CartridgeArt } from './ui/CartridgeArt';
 import { Portrait } from './ui/Portrait';
 import {
   audioEnabled, setAudioEnabled,
-  unlockAudio, playSound
+  unlockAudio, playSound,
+  getAudioPalette, setAudioPalette,
+  isMusicEnabled, setMusicEnabled,
+  getMusicVolume, setMusicVolume,
+  getEffectsVolume, setEffectsVolume
 } from './ui/audio';
 import './ui/retro.css';
 
@@ -195,6 +200,7 @@ function Reader({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (paused || event.defaultPrevented) return;
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -280,6 +286,60 @@ function Reader({
 function App() {
   const [soundEnabled, setSoundEnabled] =
     useState(audioEnabled);
+
+  const [audioOpen, setAudioOpen] = useState(false);
+  const [audioSelection, setAudioSelection] = useState(0);
+  const [soundPalette, setSoundPalette] =
+    useState(getAudioPalette);
+  const [musicOn, setMusicOn] = useState(isMusicEnabled);
+  const [musicLevel, setMusicLevel] = useState(getMusicVolume);
+  const [effectsLevel, setEffectsLevel] =
+    useState(getEffectsVolume);
+
+  function cycleVolume(value: number): number {
+    return value >= 0.999
+      ? 0
+      : Math.min(1, Math.round(value * 10 + 1) / 10);
+  }
+
+  function selectAudioAction(i: number) {
+    if (i === 0) {
+      const current = AUDIO_PALETTES.findIndex(
+        item => item.id === getAudioPalette().id
+      );
+
+      const next = AUDIO_PALETTES[
+        (current + 1) % AUDIO_PALETTES.length
+      ];
+
+      setSoundPalette(setAudioPalette(next.id));
+      void unlockAudio().then(() => playSound('enter'));
+    } else if (i === 1) {
+      const next = !isMusicEnabled();
+      setMusicEnabled(next);
+      setMusicOn(next);
+      if (next) void unlockAudio();
+    } else if (i === 2) {
+      const next = cycleVolume(getMusicVolume());
+      setMusicVolume(next);
+      setMusicLevel(next);
+    } else if (i === 3) {
+      const next = !audioEnabled();
+      setAudioEnabled(next);
+      setSoundEnabled(next);
+
+      if (next) {
+        void unlockAudio().then(() => playSound('select'));
+      }
+    } else if (i === 4) {
+      const next = cycleVolume(getEffectsVolume());
+      setEffectsVolume(next);
+      setEffectsLevel(next);
+      playSound('select');
+    } else if (i === 5) {
+      setAudioOpen(false);
+    }
+  }
 
   useEffect(() => {
     const unlock = () => { void unlockAudio(); };
@@ -493,6 +553,7 @@ function App() {
   function openPause() {
     if (busy) return;
     setPauseSelection(0);
+    setAudioOpen(false);
     setAppearance(false);
     setFullscreenError('');
     setPaused(true);
@@ -515,13 +576,8 @@ function App() {
 
   function selectPauseAction(i: number) {
     if (i === 5) {
-      const next = !audioEnabled();
-      setAudioEnabled(next);
-      setSoundEnabled(next);
-
-      if (next) {
-        void unlockAudio().then(() => playSound('select'));
-      }
+      setAudioSelection(0);
+      setAudioOpen(true);
       return;
     }
 
@@ -566,6 +622,22 @@ function App() {
       return;
     }
     if (paused) {
+      if (audioOpen) {
+        if (action === 'start') {
+          setAudioOpen(false);
+          setPaused(false);
+        } else if (action === 'back') {
+          setAudioOpen(false);
+        } else if (action === 'next') {
+          setAudioSelection(i => Math.min(5, i + 1));
+        } else if (action === 'previous') {
+          setAudioSelection(i => Math.max(0, i - 1));
+        } else if (action === 'select') {
+          selectAudioAction(audioSelection);
+        }
+        return;
+      }
+
       if (appearance) {
         if (action === 'start') {
           setAppearance(false);
@@ -690,6 +762,28 @@ function App() {
         )
       ) return;
 
+      if (paused && audioOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setAudioOpen(false);
+        } else if (event.key.toLowerCase() === 'p') {
+          event.preventDefault();
+          setAudioOpen(false);
+          setPaused(false);
+        } else if (event.key.startsWith('Arrow')) {
+          event.preventDefault();
+          handleGamepad(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight'
+              ? 'next' : 'previous'
+          );
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          selectAudioAction(audioSelection);
+        }
+        return;
+      }
+
       if (paused && appearance) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -774,6 +868,7 @@ function App() {
     started, active, busy, inventory, inventoryMode,
     inventorySelection, selection, library, input,
     paused, pauseSelection, appearance, themeSelection,
+    audioOpen, audioSelection,
     themeMode, themeInput, customThemes, theme
   ]);
 
@@ -1148,15 +1243,54 @@ function App() {
         aria-labelledby="pause-heading"
         onCancel={event => {
           event.preventDefault();
-          if (appearance) appearanceBack();
+          if (audioOpen) setAudioOpen(false);
+          else if (appearance) appearanceBack();
           else setPaused(false);
         }}
       >
         <h2 id="pause-heading">
-          {appearance ? 'Appearance' : 'Paused'}
+          {audioOpen ? 'Audio' : appearance ? 'Appearance' : 'Paused'}
         </h2>
 
-        {appearance ? (
+        {audioOpen ? (
+          <div className="audio-menu">
+            {[
+              ['Sound palette', soundPalette.name],
+              ['Background music', musicOn ? 'On' : 'Off'],
+              ['Music volume', `${Math.round(musicLevel * 100)}%`],
+              ['Sound effects', soundEnabled ? 'On' : 'Off'],
+              ['Effects volume', `${Math.round(effectsLevel * 100)}%`],
+              ['Back', '']
+            ].map(([label, value], i) => (
+              <button
+                key={i}
+                className={
+                  'audio-item' +
+                  (audioSelection === i ? ' selected' : '')
+                }
+                onFocus={() => setAudioSelection(i)}
+                onClick={() => selectAudioAction(i)}
+              >
+                <span>{label}</span>
+                <strong>{value}</strong>
+              </button>
+            ))}
+
+            <p className="audio-description">
+              {soundPalette.description}
+            </p>
+
+            <small>
+              Click or press a key if audio is silent.
+            </small>
+
+            <small>
+              {connected
+                ? 'D-pad Navigate · ✕ Change · ○ Back'
+                : 'Arrow keys · Enter · Escape'}
+            </small>
+          </div>
+        ) : appearance ? (
           <div className="appearance-menu">
             {themeMode === 'list' && themes.map((item, i) => (
               <button
@@ -1267,7 +1401,7 @@ function App() {
             'Appearance',
             'Return to Atlas',
             'Return to title',
-            soundEnabled ? 'Sound: On' : 'Sound: Off'
+            'Audio'
           ].map((label, i) => (
             <button
               key={i}

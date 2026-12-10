@@ -25,6 +25,10 @@ export function audioEnabled(): boolean {
 export function setAudioEnabled(value: boolean) {
   enabled = value;
 
+  if (effectsBus) {
+    effectsBus.gain.value = enabled ? effectsVolume : 0;
+  }
+
   try {
     localStorage.setItem(STORAGE_KEY, value ? 'on' : 'off');
   } catch {
@@ -36,14 +40,20 @@ export async function unlockAudio() {
   if (!enabled && !musicEnabled) return;
 
   try {
+    const created = !context;
     context ??= new AudioContext();
+
+    if (!effectsBus) {
+      effectsBus = context.createGain();
+      effectsBus.gain.value = enabled ? effectsVolume : 0;
+      effectsBus.connect(context.destination);
+    }
 
     const wasRunning = context.state === 'running';
 
-    if (!wasRunning) {
-      await context.resume();
-      syncMusic();
-    }
+    if (!wasRunning) await context.resume();
+
+    if (created || !wasRunning) syncMusic();
   } catch {
     // Audio must never interrupt navigation.
   }
@@ -156,11 +166,44 @@ if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', syncMusic);
 }
 
+const EFFECTS_VOLUME_KEY = 'waystone:effects-volume:v1';
+
+let effectsVolume = 1;
+let effectsBus: GainNode | undefined;
+
+try {
+  const stored = localStorage.getItem(EFFECTS_VOLUME_KEY);
+  if (stored !== null && Number.isFinite(Number(stored))) {
+    effectsVolume = Math.max(0, Math.min(1, Number(stored)));
+  }
+} catch {}
+
+export function getEffectsVolume(): number {
+  return effectsVolume;
+}
+
+export function setEffectsVolume(value: number) {
+  if (!Number.isFinite(value)) return;
+
+  effectsVolume = Math.max(0, Math.min(1, value));
+
+  if (effectsBus) {
+    effectsBus.gain.value = enabled ? effectsVolume : 0;
+  }
+
+  try {
+    localStorage.setItem(
+      EFFECTS_VOLUME_KEY, String(effectsVolume)
+    );
+  } catch {}
+}
+
 let lastSound = -Infinity;
 
 export function playSound(sound: Sound) {
   if (
     !enabled ||
+    !effectsBus ||
     !context ||
     context.state !== 'running'
   ) return;
@@ -193,7 +236,7 @@ export function playSound(sound: Sound) {
       );
 
       oscillator.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(effectsBus!);
 
       oscillator.onended = () => {
         oscillator.disconnect();

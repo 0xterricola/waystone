@@ -396,3 +396,39 @@ textarea:focus-visible {
   margin: 0;
   text-align: right;
 }
+
+/* Audio settings */
+.audio-menu {
+  display: grid;
+  gap: 10px;
+}
+
+.audio-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 16px;
+}
+
+.audio-item strong {
+  color: var(--ws-primary);
+}
+
+.audio-item.selected {
+  border-color: var(--ws-focus);
+  background: var(--ws-surface-raised);
+  box-shadow: inset 4px 0 0 var(--ws-primary);
+}
+
+.audio-description {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--ws-text-muted);
+  text-align: center;
+}
+
+.audio-menu small {
+  margin-top: 8px;
+}
