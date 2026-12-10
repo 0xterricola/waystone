@@ -1,5 +1,5 @@
 import {
-  findDuplicateCartridge
+  findDuplicateCartridge, importCartridgeFile
 } from './cartridges/cartridge';
 
 import {
@@ -770,12 +770,18 @@ function App() {
     themeMode, themeInput, customThemes, theme
   ]);
 
-  async function add() {
+  const importLock = useRef(false);
+
+  async function add(file?: File) {
+    if (importLock.current) return;
+    importLock.current = true;
     setBusy(true);
     setError('');
 
     try {
-      const cartridge = await importCartridge(input);
+      const cartridge = file
+        ? await importCartridgeFile(file)
+        : await importCartridge(input);
       const duplicate = findDuplicateCartridge(
         library, cartridge
       );
@@ -797,6 +803,7 @@ function App() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      importLock.current = false;
       setBusy(false);
     }
   }
@@ -893,9 +900,26 @@ function App() {
                 onChange={e => setInput(e.target.value)}
                 placeholder="Paste a cartridge link or JSON"
               />
-              <button disabled={busy || !input.trim()} onClick={add}>
+              <button
+                disabled={busy || !input.trim()}
+                onClick={() => void add()}
+              >
                 {busy ? 'Importing…' : 'Import cartridge'}
               </button>
+
+              <label className="cartridge-file-picker">
+                <span>Or load a cartridge file</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  disabled={busy}
+                  onChange={event => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void add(file);
+                  }}
+                />
+              </label>
             </>
           )}
 

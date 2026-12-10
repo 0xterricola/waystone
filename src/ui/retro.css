@@ -286,3 +286,33 @@ textarea:focus-visible {
     animation: none;
   }
 }
+
+/* Local cartridge file import */
+.cartridge-file-picker {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 2px solid var(--ws-border);
+  background: var(--ws-surface);
+  font: 13px var(--ws-font-ui);
+}
+
+.cartridge-file-picker input {
+  max-width: 100%;
+  color: var(--ws-text);
+}
+
+.cartridge-file-picker input::file-selector-button {
+  border: 2px solid var(--ws-border);
+  padding: 10px;
+  margin-right: 12px;
+  background: var(--ws-surface-raised);
+  color: var(--ws-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cartridge-file-picker input:focus-visible {
+  outline: 3px solid var(--ws-focus);
+  outline-offset: 4px;
+}

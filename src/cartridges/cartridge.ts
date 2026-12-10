@@ -227,6 +227,19 @@ export async function importCartridge(
   }
 }
 
+export async function importCartridgeFile(
+  file: File
+): Promise<Cartridge> {
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new Error('Cartridge exceeds 256 KiB');
+  }
+
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const text = decoder.decode(await file.arrayBuffer());
+
+  return parseImportText(text);
+}
+
 export function exportCartridge(cartridge: Cartridge) {
   const blob = new Blob(
     [JSON.stringify(cartridge, null, 2)],
@@ -236,7 +249,14 @@ export function exportCartridge(cartridge: Cartridge) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'cartridge.json';
+  const filename = cartridge.name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+
+  a.download = `${filename || 'cartridge'}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
