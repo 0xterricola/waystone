@@ -1,4 +1,5 @@
-import { getReplies } from './protocol/api';
+import { discoverReplies } from './reader/replies';
+import { useReplies } from './reader/useReplies';
 import {
   collectArrivals, reconcileUnread
 } from './reader/notifications';
@@ -173,6 +174,9 @@ function Reader({
       );
 
   const cast = shown[index];
+  const replyPreview = useReplies(cast);
+  const replyCount = replyPreview.result?.replies.length ?? 0;
+  const canExplore = replyPreview.status === 'ready' && replyCount > 0;
 
   const [conversation, setConversation] =
     useState<Cast | null>(null);
@@ -192,33 +196,9 @@ function Reader({
     setRepliesLoading(true);
     setRepliesError(false);
 
-    getReplies(
-      conversation.network,
-      {
-        fid: conversation.fid,
-        hash: conversation.hash
-      },
-      50
-    ).then(items => {
+    discoverReplies(conversation).then(result => {
       if (!active) return;
-
-      const unique = new Map<string, Cast>();
-
-      for (const item of items) {
-        if (
-          item.parent?.fid === conversation.fid &&
-          item.parent.hash.toLowerCase() ===
-            conversation.hash.toLowerCase()
-        ) {
-          unique.set(item.hash.toLowerCase(), item);
-        }
-      }
-
-      setReplies(
-        [...unique.values()]
-          .sort((a, b) => a.ts - b.ts)
-          .slice(0, 50)
-      );
+      setReplies(result.replies);
     }).catch(() => {
       if (active) setRepliesError(true);
     }).finally(() => {
@@ -229,7 +209,7 @@ function Reader({
   }, [conversation]);
 
   function openConversation() {
-    if (!cast || conversation) return;
+    if (!cast || conversation || !canExplore) return;
 
     setSelectedHash(cast.hash);
     setInitializing(false);
@@ -501,10 +481,16 @@ function Reader({
 
       <button
         className="explore-conversation"
-        disabled={!cast}
+        disabled={!canExplore}
         onClick={() => dispatch('explore')}
       >
-        ✕ Explore conversation
+        {replyPreview.status === 'loading'
+          ? 'Discovering replies…'
+          : replyPreview.status === 'error'
+            ? 'Replies unavailable'
+            : replyCount === 0
+              ? 'No replies'
+              : `✕ Explore conversation · ${replyCount}${replyPreview.result?.truncated ? '+' : ''} ${replyCount === 1 ? 'reply' : 'replies'}`}
       </button>
     </>
   );
