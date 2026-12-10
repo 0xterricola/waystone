@@ -91,7 +91,10 @@ function Post({ cast }: { cast: Cast }) {
 
       <DialogueText text={cast.text} />
 
-      <Attachments embeds={cast.embeds} />
+      <Attachments
+        embeds={cast.embeds}
+        network={cast.network}
+      />
     </article>
   );
 }
@@ -982,7 +985,7 @@ function App() {
       <header>
         <h1>WAYSTONE</h1>
         <span className="controller-status">
-          {connected ? '● CONTROLLER' : '○ KEYBOARD'} · V0.3
+          {connected ? '● CONTROLLER' : '○ KEYBOARD'} · V0.6
         </span>
         <button
           className="pause-open"

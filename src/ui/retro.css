@@ -539,3 +539,38 @@ a.attachment-card:focus-visible,
     min-height: 100px;
   }
 }
+
+/* Nested quoted conversations */
+.quoted-cast {
+  gap: 14px;
+  border-left: 4px solid var(--ws-primary);
+}
+
+.quoted-character {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.quoted-character .portrait {
+  flex-basis: 44px;
+  width: 44px;
+  height: 44px;
+}
+
+.quoted-text {
+  color: var(--ws-text);
+  font-size: 17px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.quoted-media {
+  display: grid;
+  gap: 8px;
+}
+
+.quoted-media .attachment-image img {
+  max-height: 240px;
+}

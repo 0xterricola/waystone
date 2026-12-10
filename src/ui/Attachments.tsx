@@ -1,5 +1,9 @@
-import { useState } from 'react';
-import type { Cast } from '../protocol/api';
+import { useEffect, useState } from 'react';
+import {
+  getCast, getProfile,
+  type Cast, type CastId, type Profile
+} from '../protocol/api';
+import { Portrait } from './Portrait';
 
 function safeUrl(value: string): URL | null {
   try {
@@ -72,10 +76,116 @@ function UrlAttachment({ value }: { value: string }) {
   );
 }
 
+function QuotedCast({
+  network,
+  reference
+}: {
+  network: Cast['network'];
+  reference: CastId;
+}) {
+  const [quoted, setQuoted] = useState<Cast | null>(null);
+  const [profile, setProfile] = useState<Profile>();
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    setLoading(true);
+    setQuoted(null);
+    setProfile(undefined);
+
+    async function resolve() {
+      try {
+        const result = await getCast(network, reference);
+
+        if (!active) return;
+
+        if (
+          !result ||
+          result.fid !== reference.fid ||
+          result.hash.toLowerCase() !== reference.hash.toLowerCase()
+        ) return;
+
+        setQuoted(result);
+
+        const author = await getProfile(
+          result.network, result.fid
+        ).catch(() => undefined);
+
+        if (active) setProfile(author);
+      } catch {
+        // A failed quote must not interrupt the reader.
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void resolve();
+
+    return () => { active = false; };
+  }, [network, reference.fid, reference.hash]);
+
+  if (!quoted) {
+    return (
+      <div className="attachment-card">
+        <small>QUOTED POST</small>
+        <span>
+          {loading ? 'Loading conversation…' : 'Post unavailable'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <section className="attachment-card quoted-cast">
+      <small>QUOTED POST</small>
+
+      <div className="quoted-character">
+        <Portrait
+          identity={`${quoted.network}:${quoted.fid}`}
+          url={profile?.pfp}
+        />
+
+        <div className="character-identity">
+          {profile?.display && (
+            <strong>{profile.display}</strong>
+          )}
+          <div className="author">
+            @{profile?.username ?? quoted.fid}
+          </div>
+          <div className="metadata">
+            {new Date(quoted.ts).toLocaleString()}
+          </div>
+        </div>
+      </div>
+
+      {quoted.text.trim() && (
+        <div className="quoted-text">{quoted.text}</div>
+      )}
+
+      {quoted.embeds.length > 0 && (
+        <div className="quoted-media">
+          {quoted.embeds
+            .filter(embed => embed.url)
+            .slice(0, 4)
+            .map((embed, i) => (
+              <UrlAttachment
+                key={`${i}:${embed.url}`}
+                value={embed.url!}
+              />
+            ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function Attachments({
-  embeds
+  embeds,
+  network
 }: {
   embeds: Cast['embeds'];
+  network: Cast['network'];
 }) {
   if (!embeds.length) return null;
 
@@ -86,11 +196,10 @@ export function Attachments({
           {embed.url ? (
             <UrlAttachment value={embed.url} />
           ) : embed.castId ? (
-            <div className="attachment-card">
-              <small>QUOTED POST</small>
-              <strong>FID {embed.castId.fid}</strong>
-              <span>{embed.castId.hash}</span>
-            </div>
+            <QuotedCast
+              network={network}
+              reference={embed.castId}
+            />
           ) : null}
         </div>
       ))}
