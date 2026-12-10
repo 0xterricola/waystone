@@ -22,6 +22,13 @@ function safeUrl(value: string): URL | null {
 }
 
 function isImage(url: URL): boolean {
+  if (
+    url.hostname === 'imagedelivery.net' &&
+    url.pathname.split('/').filter(Boolean).length === 3
+  ) {
+    return true;
+  }
+
   return /\.(png|jpe?g|gif|webp|avif)$/i.test(
     url.pathname
   );
