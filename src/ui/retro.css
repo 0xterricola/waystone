@@ -863,3 +863,94 @@ html[data-theme="waystone.leonida"] #root {
   flex-direction: column;
   justify-content: center;
 }
+
+
+/* Leonida immersive smartphone */
+html[data-theme="waystone.leonida"] .console {
+  position: relative;
+  box-sizing: border-box;
+  width: min(640px, calc(100% - 32px));
+  margin: 32px auto;
+  padding: 64px 20px 44px;
+  min-height: 85vh;
+  background: var(--ws-background);
+  border: 7px solid #242630;
+  border-radius: 42px;
+  box-shadow:
+    0 0 0 2px #777788,
+    0 25px 80px #0009,
+    inset 0 0 0 1px #FFFFFF18;
+}
+
+html[data-theme="waystone.leonida"] .console::before {
+  content: '19:26                         5G  ▰';
+  white-space: pre;
+  position: absolute;
+  top: 22px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ws-text);
+  pointer-events: none;
+}
+
+html[data-theme="waystone.leonida"] .console::after {
+  content: '';
+  position: absolute;
+  bottom: 12px;
+  left: 35%;
+  width: 30%;
+  height: 4px;
+  border-radius: 8px;
+  background: var(--ws-text-muted);
+  pointer-events: none;
+}
+
+html[data-theme="waystone.leonida"] .cast,
+html[data-theme="waystone.leonida"] .empty,
+html[data-theme="waystone.leonida"] .attachment-card,
+html[data-theme="waystone.leonida"] .video-attachment {
+  border-width: 1px;
+  border-radius: 18px;
+  box-shadow: none;
+}
+
+html[data-theme="waystone.leonida"] button {
+  border-width: 1px;
+  border-radius: 12px;
+  font-family: inherit;
+  box-shadow: none;
+}
+
+html[data-theme="waystone.leonida"] .portrait {
+  border-radius: 50%;
+}
+
+html[data-theme="waystone.leonida"] .hud {
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  color: #79DCD4;
+}
+
+html[data-theme="waystone.leonida"] .pause-menu {
+  border-radius: 24px;
+  border-width: 1px;
+}
+
+html[data-theme="waystone.leonida"] .dialogue-text p {
+  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  line-height: 1.55;
+}
+
+html[data-theme="waystone.leonida"] .explore-conversation {
+  background: #FFABBD;
+  color: #151B29;
+  font-weight: 600;
+}
+
+html[data-theme="waystone.leonida"] .explore-conversation:disabled {
+  background: var(--ws-surface);
+  color: var(--ws-text-muted);
+}
