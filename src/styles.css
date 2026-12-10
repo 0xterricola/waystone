@@ -296,3 +296,17 @@ footer {
   border: 1px solid #81739f;
   padding: 20px;
 }
+
+.reader-position {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.newer-posts {
+  color: #a4d8bb;
+  border-color: #63786b;
+  background: #19251f;
+  padding: 6px 10px;
+  font-size: 12px;
+}

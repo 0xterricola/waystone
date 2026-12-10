@@ -22,7 +22,7 @@ import {
 } from './cartridges/cartridge';
 import './styles.css';
 
-type InputAction = 'next' | 'previous' | 'eject';
+type InputAction = 'next' | 'previous' | 'eject' | 'latest';
 
 function Post({ cast }: { cast: Cast }) {
   const [profile, setProfile] = useState<Profile>();
@@ -94,18 +94,35 @@ function Reader({
   const [selectedHash, setSelectedHash] =
     useState<string | null>(null);
 
-  const index = Math.max(
-    0,
-    shown.findIndex(c => c.hash === selectedHash)
-  );
+  const [initializing, setInitializing] = useState(true);
+
+  const index = initializing
+    ? 0
+    : Math.max(
+        0,
+        shown.findIndex(c => c.hash === selectedHash)
+      );
 
   const cast = shown[index];
 
   useEffect(() => {
-    if (cast && selectedHash !== cast.hash) {
+    if (!cast) return;
+
+    if (initializing) {
+      if (!history.loading) {
+        setSelectedHash(cast.hash);
+        setInitializing(false);
+      }
+      return;
+    }
+
+    if (selectedHash !== cast.hash) {
       setSelectedHash(cast.hash);
     }
-  }, [cast?.hash, selectedHash]);
+  }, [
+    cast?.hash, selectedHash,
+    initializing, history.loading
+  ]);
 
   function dispatch(action: InputAction) {
     if (action === 'eject') {
@@ -113,10 +130,21 @@ function Reader({
       return;
     }
 
+    if (action === 'latest') {
+      if (shown[0]) {
+        setSelectedHash(shown[0].hash);
+        setInitializing(false);
+      }
+      return;
+    }
+
     const offset = action === 'next' ? 1 : -1;
     const target = shown[index + offset];
 
-    if (target) setSelectedHash(target.hash);
+    if (target) {
+      setSelectedHash(target.hash);
+      setInitializing(false);
+    }
   }
 
   useLayoutEffect(() => {
@@ -140,6 +168,7 @@ function Reader({
         ArrowRight: 'next',
         ArrowUp: 'previous',
         ArrowLeft: 'previous',
+        Home: 'latest',
         Escape: 'eject'
       };
 
@@ -161,7 +190,17 @@ function Reader({
         <span>{history.loading
           ? 'LOADING HISTORY'
           : feed.status.toUpperCase()}</span>
-        <span>{cast ? index + 1 : 0}/{shown.length}</span>
+        <span className="reader-position">
+          {!initializing && index > 0 && (
+            <button
+              className="newer-posts"
+              onClick={() => dispatch('latest')}
+            >
+              △ {index} newer
+            </button>
+          )}
+          <span>{cast ? index + 1 : 0}/{shown.length}</span>
+        </span>
       </div>
 
       {cast ? (
@@ -273,6 +312,8 @@ function App() {
     if (active) {
       if (action === 'back') {
         setActive(null);
+      } else if (action === 'inventory') {
+        controller.current?.('latest');
       } else if (
         action === 'next' || action === 'previous'
       ) {
@@ -653,7 +694,7 @@ function App() {
       {connected && (
         <div className="gamepad-hints">
           {active
-            ? 'D-PAD / L1 / R1 Navigate · ○ Return'
+            ? 'L1 Newer · R1 Older · △ Latest · ○ Return'
             : inventory
               ? inventoryMode === 'remove'
                 ? '✕ Confirm · ○ Cancel'
