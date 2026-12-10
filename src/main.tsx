@@ -29,6 +29,7 @@ import {
 } from './themes/theme';
 import './styles.css';
 import { TitleLandscape } from './ui/TitleLandscape';
+import { CartridgeArt } from './ui/CartridgeArt';
 import './ui/retro.css';
 
 type InputAction = 'next' | 'previous' | 'eject' | 'latest';
@@ -868,38 +869,15 @@ function App() {
                   : library[selection - 1] ?? null
               )}
             >
-              <svg
-                className="cartridge-art"
-                viewBox="0 0 160 120"
-                aria-hidden="true"
-              >
-                <path
-                  d="M12 4H148V116H12Z"
-                  fill="var(--ws-surface-raised)"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                />
-                <rect
-                  x="24" y="16" width="112" height="70"
-                  fill="var(--ws-background)"
-                />
-                <text
-                  x="80" y="63"
-                  fontSize="36"
-                  textAnchor="middle"
-                  fill="currentColor"
-                >{selection === 0 ? '◈' : '▣'}</text>
-                {Array.from({ length: 9 }, (_, i) => (
-                  <rect
-                    key={i}
-                    x={28 + i * 12}
-                    y="98"
-                    width="8"
-                    height="18"
-                    fill="var(--ws-warning)"
-                  />
-                ))}
-              </svg>
+              <CartridgeArt
+                identity={selection === 0
+                  ? 'waystone:live'
+                  : JSON.stringify([
+                      library[selection - 1]?.name,
+                      library[selection - 1]?.network,
+                      library[selection - 1]?.accounts
+                    ])}
+              />
 
               <strong>
                 {selection === 0
