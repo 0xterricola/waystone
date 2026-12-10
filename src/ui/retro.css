@@ -835,3 +835,12 @@ a.attachment-card:focus-visible,
 .character-stats small {
   color: var(--ws-text-muted);
 }
+
+/* Leonida coastal environment */
+html[data-theme="waystone.leonida"] body {
+  background-image: url('../themes/leonida/coast.svg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
