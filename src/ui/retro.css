@@ -346,3 +346,53 @@ textarea:focus-visible {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+/* Cartridge details */
+.cartridge-details {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  border: 3px solid var(--ws-border);
+  background: var(--ws-surface);
+  box-shadow: 4px 4px 0 var(--ws-shadow);
+  overflow-wrap: anywhere;
+}
+
+.cartridge-details h2,
+.cartridge-details h3 {
+  margin: 0;
+  text-align: center;
+}
+
+.cartridge-details h3 {
+  font-size: 24px;
+  color: var(--ws-primary);
+}
+
+.details-description {
+  width: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.cartridge-details dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 14px;
+  width: 100%;
+  padding: 18px 0;
+  border-top: 2px solid var(--ws-border);
+  border-bottom: 2px solid var(--ws-border);
+  font: 13px/1.6 var(--ws-font-ui);
+}
+
+.cartridge-details dt {
+  color: var(--ws-text-muted);
+}
+
+.cartridge-details dd {
+  margin: 0;
+  text-align: right;
+}

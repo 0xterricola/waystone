@@ -417,7 +417,7 @@ function App() {
   const [inventory, setInventory] = useState(false);
   const [inventorySelection, setInventorySelection] = useState(0);
   const [inventoryMode, setInventoryMode] =
-    useState<'menu' | 'import' | 'remove'>('menu');
+    useState<'menu' | 'import' | 'remove' | 'details'>('menu');
 
   const selectedCartridge = library[selection - 1];
 
@@ -463,6 +463,8 @@ function App() {
       setInventoryMode('import');
     } else if (i === 1 && selectedCartridge) {
       exportCartridge(selectedCartridge);
+    } else if (i === 3 && selectedCartridge) {
+      setInventoryMode('details');
     } else if (i === 2 && selectedCartridge) {
       setInventoryMode('remove');
     }
@@ -632,7 +634,12 @@ function App() {
         return;
       }
 
-      const max = selectedCartridge ? 2 : 0;
+      if (inventoryMode === 'details') {
+        if (action === 'select') inventoryBack();
+        return;
+      }
+
+      const max = selectedCartridge ? 3 : 0;
 
       if (action === 'next') {
         setInventorySelection(i => Math.min(max, i + 1));
@@ -873,7 +880,7 @@ function App() {
           {inventoryMode === 'menu' && (
             <div className="inventory-menu">
               {['Import cartridge', 'Export cartridge',
-                'Remove cartridge'].map((name, i) => (
+                'Remove cartridge', 'Inspect cartridge'].map((name, i) => (
                 <button
                   key={name}
                   disabled={i > 0 && !selectedCartridge}
@@ -921,6 +928,67 @@ function App() {
                 />
               </label>
             </>
+          )}
+
+          {inventoryMode === 'details' && selectedCartridge && (
+            <section className="cartridge-details">
+              <h2>CARTRIDGE DETAILS</h2>
+
+              <CartridgeArt
+                identity={JSON.stringify([
+                  selectedCartridge.name,
+                  selectedCartridge.network,
+                  selectedCartridge.accounts
+                ])}
+              />
+
+              <h3>
+                {selectedCartridge.emoji}{' '}
+                {selectedCartridge.name}
+              </h3>
+
+              {selectedCartridge.author && (
+                <small>
+                  By {selectedCartridge.author} (unverified)
+                </small>
+              )}
+
+              <p className="details-description">
+                {selectedCartridge.description ||
+                  'No description provided.'}
+              </p>
+
+              <dl>
+                <dt>Inhabitants</dt>
+                <dd>{selectedCartridge.accounts.length}</dd>
+
+                <dt>Replies</dt>
+                <dd>
+                  {selectedCartridge.hideReplies
+                    ? 'Hidden' : 'Included'}
+                </dd>
+
+                <dt>Format</dt>
+                <dd>Caster-list v{selectedCartridge.version}</dd>
+
+                <dt>Publisher</dt>
+                <dd>Unverified</dd>
+
+                <dt>Storage</dt>
+                <dd>Local library</dd>
+
+                {selectedCartridge.homepage && (
+                  <>
+                    <dt>Homepage</dt>
+                    <dd>{selectedCartridge.homepage}</dd>
+                  </>
+                )}
+              </dl>
+
+              <button onClick={inventoryBack}>
+                Return to inventory
+              </button>
+            </section>
           )}
 
           {inventoryMode === 'remove' && (
