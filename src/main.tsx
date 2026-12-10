@@ -1,3 +1,6 @@
+import {
+  collectArrivals, reconcileUnread
+} from './reader/notifications';
 import { DialogueText } from './ui/DialogueText';
 import { Attachments } from './ui/Attachments';
 import { AUDIO_PALETTES } from './audio/palettes';
@@ -138,7 +141,7 @@ function Reader({
   const [initializing, setInitializing] = useState(true);
   const knownHashes = useRef(new Set<string>());
   const [unreadHashes, setUnreadHashes] =
-    useState<Set<string>>(() => new Set());
+    useState<ReadonlySet<string>>(() => new Set());
 
   const index = initializing
     ? 0
@@ -161,48 +164,24 @@ function Reader({
   useEffect(() => {
     const liveHashes = new Set(feed.casts.map(c => c.hash));
     const visibleHashes = new Set(shown.map(c => c.hash));
-    const arrivals: string[] = [];
+    const arrivals = collectArrivals(
+      shown,
+      liveHashes,
+      knownHashes.current,
+      cast,
+      !initializing && !history.loading
+    );
 
     for (const item of shown) {
-      if (
-        !initializing &&
-        !knownHashes.current.has(item.hash) &&
-        liveHashes.has(item.hash) &&
-        !history.loading &&
-        item.hash !== cast?.hash &&
-        (!cast || item.ts >= cast.ts)
-      ) {
-        arrivals.push(item.hash);
-      }
-
       knownHashes.current.add(item.hash);
     }
 
-    setUnreadHashes(previous => {
-      const next = new Set(previous);
-
-      for (const hash of next) {
-        if (
-          !visibleHashes.has(hash) ||
-          hash === cast?.hash
-        ) {
-          next.delete(hash);
-        }
-      }
-
-      for (const hash of arrivals) {
-        next.add(hash);
-      }
-
-      if (
-        next.size === previous.size &&
-        [...next].every(hash => previous.has(hash))
-      ) {
-        return previous;
-      }
-
-      return next;
-    });
+    setUnreadHashes(previous => reconcileUnread(
+      previous,
+      visibleHashes,
+      arrivals,
+      cast?.hash
+    ));
   }, [
     shown, feed.casts, cast?.hash, cast?.ts,
     initializing, history.loading
