@@ -871,17 +871,3 @@ html[data-theme="waystone.leonida"] body {
   background-repeat: no-repeat;
   background-attachment: fixed;
 }
-
-@media (min-width: 1100px) {
-  html[data-theme="waystone.leonida"] body::before {
-    content: '';
-    position: fixed;
-    bottom: 0;
-    left: calc(50% - 535px);
-    width: 260px;
-    height: 560px;
-    background: url('../themes/leonida/hand.svg')
-      bottom center / contain no-repeat;
-    pointer-events: none;
-  }
-}
