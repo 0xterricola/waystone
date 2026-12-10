@@ -1124,6 +1124,7 @@ function App() {
     : undefined;
   const [inventory, setInventory] = useState(false);
   const [inventorySelection, setInventorySelection] = useState(0);
+  const [removeSelection, setRemoveSelection] = useState(1);
   const [inventoryMode, setInventoryMode] =
     useState<'menu' | 'import' | 'remove' | 'details'>('menu');
 
@@ -1218,6 +1219,7 @@ function App() {
     } else if (i === 3 && selectedCartridge) {
       setInventoryMode('details');
     } else if (i === 2 && selectedCartridge) {
+      setRemoveSelection(1);
       setInventoryMode('remove');
     }
   }
@@ -1444,7 +1446,14 @@ function App() {
       }
 
       if (inventoryMode === 'remove') {
-        if (action === 'select') removeCartridge();
+        if (action === 'next') {
+          setRemoveSelection(1);
+        } else if (action === 'previous') {
+          setRemoveSelection(0);
+        } else if (action === 'select') {
+          if (removeSelection === 0) removeCartridge();
+          else inventoryBack();
+        }
         return;
       }
 
@@ -1652,7 +1661,8 @@ function App() {
         event.preventDefault();
         handleGamepad('select');
       } else if (
-        inventory && inventoryMode === 'menu' &&
+        inventory &&
+        (inventoryMode === 'menu' || inventoryMode === 'remove') &&
         !busy && event.key.startsWith('Arrow')
       ) {
         event.preventDefault();
@@ -1673,7 +1683,7 @@ function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [
     started, active, busy, inventory, inventoryMode,
-    inventorySelection, selection, library, input,
+    inventorySelection, removeSelection, selection, library, input,
     exchange, exchangeIndex, catalog,
     paused, pauseSelection, appearance, themeSelection,
     controlsOpen,
@@ -1923,10 +1933,26 @@ function App() {
               <small>
                 This only removes the local cartridge.
               </small>
-              <button onClick={removeCartridge}>
-                Confirm removal
-              </button>
-              <button onClick={inventoryBack}>Cancel</button>
+              <div className="inventory-menu">
+                <button
+                  className={'inventory-item' +
+                    (removeSelection === 0 ? ' selected' : '')}
+                  onFocus={() => setRemoveSelection(0)}
+                  onClick={removeCartridge}
+                >
+                  {removeSelection === 0 ? '\u25b8 ' : '\u3000'}
+                  Confirm removal
+                </button>
+                <button
+                  className={'inventory-item' +
+                    (removeSelection === 1 ? ' selected' : '')}
+                  onFocus={() => setRemoveSelection(1)}
+                  onClick={inventoryBack}
+                >
+                  {removeSelection === 1 ? '\u25b8 ' : '\u3000'}
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
 
@@ -2060,7 +2086,7 @@ function App() {
             ? 'L1 Newer · R1 Older · △ Latest · ○ Return'
             : inventory
               ? inventoryMode === 'remove'
-                ? '✕ Confirm · ○ Cancel'
+                ? 'D-PAD Navigate / Cross Select / Circle Cancel'
                 : inventoryMode === 'import'
                   ? '✕ Import · ○ Back'
                   : 'D-PAD Navigate · ✕ Select · ○ Back'
