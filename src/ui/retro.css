@@ -862,3 +862,26 @@ html[data-theme="waystone.leonida"] .explore-conversation:disabled {
   background: var(--ws-surface);
   color: var(--ws-text-muted);
 }
+
+/* Leonida coastal environment */
+html[data-theme="waystone.leonida"] body {
+  background-image: url('../themes/leonida/coast.svg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
+
+@media (min-width: 1100px) {
+  html[data-theme="waystone.leonida"] body::before {
+    content: '';
+    position: fixed;
+    bottom: 0;
+    left: calc(50% - 535px);
+    width: 260px;
+    height: 560px;
+    background: url('../themes/leonida/hand.svg')
+      bottom center / contain no-repeat;
+    pointer-events: none;
+  }
+}
