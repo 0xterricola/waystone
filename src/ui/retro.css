@@ -1268,3 +1268,18 @@ html[data-theme="waystone.leonida"] .cast-kind {
   border-radius: 6px;
   letter-spacing: 0.3px;
 }
+
+
+/* Remote image consent */
+
+.image-consent {
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.image-consent:hover,
+.image-consent:focus-visible {
+  border-color: var(--ws-focus);
+}

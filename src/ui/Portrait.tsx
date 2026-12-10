@@ -1,3 +1,4 @@
+import { useImageMode } from './imagePrivacy';
 import { useState } from 'react';
 
 export function Portrait({
@@ -8,12 +9,21 @@ export function Portrait({
   url?: string;
 }) {
   const [failed, setFailed] = useState<string>();
+  const imageMode = useImageMode();
 
   let safeUrl: string | undefined;
 
   try {
-    if (url && new URL(url).protocol === 'https:') {
-      safeUrl = url;
+    if (url) {
+      const parsed = new URL(url);
+
+      if (
+        parsed.protocol === 'https:' &&
+        !parsed.username &&
+        !parsed.password
+      ) {
+        safeUrl = parsed.href;
+      }
     }
   } catch {
     // Use the local portrait.
@@ -27,7 +37,8 @@ export function Portrait({
 
   return (
     <div className="portrait" aria-hidden="true">
-      {safeUrl && failed !== safeUrl ? (
+      {imageMode === 'automatic' &&
+        safeUrl && failed !== safeUrl ? (
         <img
           src={safeUrl}
           alt=""

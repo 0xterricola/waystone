@@ -1,3 +1,4 @@
+import { useImageMode, setImageMode } from './ui/imagePrivacy';
 import { classifyCast } from './protocol/castKind';
 import { cartridgeCurator } from './cartridges/cartridge';
 import { usePersonalWorld } from './ui/PersonalWorld';
@@ -890,6 +891,7 @@ function Reader({
 }
 
 function App() {
+  const imageMode = useImageMode();
   const [includeLiveReplies, setIncludeLiveReplies] =
     useState(() => {
       try {
@@ -1207,6 +1209,15 @@ function App() {
   }
 
   function selectPauseAction(i: number) {
+    if (i === 8) {
+      setImageMode(
+        imageMode === 'automatic'
+          ? 'manual'
+          : 'automatic'
+      );
+      return;
+    }
+
     if (i === 7) {
       setControlsOpen(true);
       return;
@@ -1315,7 +1326,7 @@ function App() {
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(7, i + 1));
+        setPauseSelection(i => Math.min(8, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -2171,7 +2182,12 @@ function App() {
             'Return to title',
             'Audio',
             `Live World replies: ${includeLiveReplies ? 'On' : 'Off'}`,
-            'Controls'
+            'Controls',
+            `Remote images: ${
+              imageMode === 'automatic'
+                ? 'Automatic'
+                : 'Click-to-load'
+            }`
           ].map((label, i) => (
             <button
               key={i}

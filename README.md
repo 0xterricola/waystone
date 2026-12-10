@@ -97,6 +97,18 @@ cartridges and curate worlds of their own.
 Existing libraries are preserved. Removed starter cartridges
 do not automatically return.
 
+## Image privacy
+
+The Menu includes a Remote images setting:
+
+- **Automatic:** remote images load normally.
+- **Click-to-load:** profile pictures use local pixel
+  portraits, and image attachments require explicit consent.
+
+Loading a remote image exposes your IP address to its host.
+This setting does not anonymize network activity or undo
+requests that have already occurred.
+
 ## Architecture
 
 Waystone is a client-side web application built with

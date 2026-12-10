@@ -1,3 +1,4 @@
+import { canLoadImage, useImageMode } from './imagePrivacy';
 import { useEffect, useState } from 'react';
 import {
   getCast, getProfile,
@@ -37,7 +38,13 @@ function isImage(url: URL): boolean {
 
 function UrlAttachment({ value }: { value: string }) {
   const [failed, setFailed] = useState(false);
+  const [approvedUrl, setApprovedUrl] = useState<string>();
+  const imageMode = useImageMode();
   const url = safeUrl(value);
+
+  useEffect(() => {
+    setApprovedUrl(undefined);
+  }, [imageMode, value]);
 
   if (!url) {
     return (
@@ -49,6 +56,27 @@ function UrlAttachment({ value }: { value: string }) {
 
   if (/\.(m3u8|mp4|webm)$/i.test(url.pathname)) {
     return <VideoAttachment key={url.href} url={url.href} />;
+  }
+
+  if (
+    isImage(url) &&
+    !failed &&
+    !canLoadImage(imageMode, url.href, approvedUrl)
+  ) {
+    return (
+      <button
+        type="button"
+        className="attachment-card image-consent"
+        onClick={() => setApprovedUrl(url.href)}
+      >
+        <small>REMOTE IMAGE BLOCKED</small>
+        <strong>Load image</strong>
+        <span>{url.hostname}</span>
+        <small>
+          Loading reveals your IP address to the image host.
+        </small>
+      </button>
+    );
   }
 
   if (isImage(url) && !failed) {
