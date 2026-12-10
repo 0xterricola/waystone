@@ -59,6 +59,15 @@ const compositions: Record<string, Composition> = {
       65, 0, 72, 0, 67, 0, 74, 0
     ],
     bass: [45, 48, 41, 43]
+  },
+  leonida: {
+    bpm: 98,
+    waveform: 'triangle',
+    melody: [
+      63, 70, 75, 70, 65, 68, 72, 68,
+      65, 72, 77, 72, 62, 67, 74, 67
+    ],
+    bass: [39, 44, 41, 43]
   }
 };
 

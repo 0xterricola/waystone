@@ -172,6 +172,26 @@ export const AUDIO_PALETTES: readonly AudioPalette[] = [
       enter: [220, 329.63, 493.88, 659.25],
       pause: [261.63, 392]
     }
+  ),
+
+  palette(
+    'leonida',
+    'Midnight Drive',
+    'Neon nights and warm electronic smartphone tones.',
+    {
+      waveform: 'triangle',
+      spacing: 0.055,
+      duration: 0.13,
+      attack: 0.004,
+      gain: 0.035
+    },
+    {
+      navigate: [622.25],
+      select: [622.25, 932.33],
+      back: [622.25, 466.16],
+      enter: [311.13, 466.16, 622.25, 932.33],
+      pause: [415.30, 622.25]
+    }
   )
 ];
 

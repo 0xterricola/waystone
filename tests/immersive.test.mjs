@@ -45,10 +45,10 @@ const audioUrl = moduleUrl('../src/ui/audio.ts', {
   '../audio/music': musicUrl
 });
 
-test('six unique audio palettes', () => {
-  assert.equal(AUDIO_PALETTES.length, 6);
+test('seven unique audio palettes', () => {
+  assert.equal(AUDIO_PALETTES.length, 7);
   assert.equal(
-    new Set(AUDIO_PALETTES.map(p => p.id)).size, 6
+    new Set(AUDIO_PALETTES.map(p => p.id)).size, 7
   );
 });
 

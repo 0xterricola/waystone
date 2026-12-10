@@ -1,0 +1,20 @@
+{
+  "format": "waystone-theme",
+  "version": 1,
+  "id": "waystone.leonida",
+  "name": "Leonida",
+  "author": "Waystone",
+  "mode": "dark",
+  "palette": {
+    "background": "#111521",
+    "surface": "#151B29",
+    "surfaceRaised": "#252C40",
+    "text": "#FFF4E9",
+    "textMuted": "#A9B4CA",
+    "primary": "#FFABBD",
+    "border": "#675C83",
+    "focus": "#79DCD4",
+    "error": "#FF708E",
+    "warning": "#EDAD79"
+  }
+}

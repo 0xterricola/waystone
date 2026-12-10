@@ -1,5 +1,6 @@
 import waystone from './waystone/theme.json';
 import field from './field/theme.json';
+import leonida from './leonida/theme.json';
 
 const PALETTE_KEYS = [
   'background',
@@ -81,7 +82,8 @@ export function parseTheme(value: unknown): Theme {
 
 export const BUILTIN_THEMES = [
   parseTheme(waystone),
-  parseTheme(field)
+  parseTheme(field),
+  parseTheme(leonida)
 ];
 
 const COLLECTION_KEY = 'waystone:themes:v1';
@@ -185,6 +187,7 @@ export function applyTheme(value: Theme) {
   }
 
   root.style.colorScheme = theme.mode;
+  root.dataset.theme = theme.id;
 }
 
 export function saveTheme(value: Theme) {
