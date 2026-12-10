@@ -22,6 +22,7 @@ const {
   findDuplicateCartridge,
   importCartridge,
   importCartridgeFile,
+  getExchangeCatalog,
   loadLibrary,
   saveLibrary
 } = await import(
@@ -417,4 +418,40 @@ test('removed starter cartridges remain removed', () => {
   } finally {
     delete globalThis.localStorage;
   }
+});
+
+
+test('Exchange catalog contains validated community cartridges', () => {
+  const catalog = getExchangeCatalog();
+
+  assert.equal(catalog.length, 2);
+  assert.equal(catalog[0].name, 'poidh top 100');
+  assert.equal(catalog[1].name, "Who's Paying");
+
+  for (const cartridge of catalog) {
+    assert.deepEqual(parseCartridge(cartridge), cartridge);
+    assert.ok(cartridge.proof.signature);
+  }
+});
+
+test('Exchange catalog returns independent snapshots', () => {
+  const catalog = getExchangeCatalog();
+
+  catalog[0].accounts.length = 0;
+  catalog[0].name = 'Modified';
+
+  const fresh = getExchangeCatalog();
+
+  assert.equal(fresh[0].accounts.length, 73);
+  assert.equal(fresh[0].name, 'poidh top 100');
+});
+
+test('Exchange detects already-installed cartridges', () => {
+  const catalog = getExchangeCatalog();
+
+  for (const cartridge of catalog) {
+    assert.ok(findDuplicateCartridge(catalog, cartridge));
+  }
+
+  assert.ok(!findDuplicateCartridge([], catalog[0]));
 });

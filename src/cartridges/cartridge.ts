@@ -325,6 +325,18 @@ const STARTER_CARTRIDGES: unknown[] = [
   }
 ];
 
+/**
+ * Bundled Exchange catalog.
+ * Browsing does not contact external publishers.
+ */
+export function getExchangeCatalog(): Cartridge[] {
+  return STARTER_CARTRIDGES.map(value =>
+    parseCartridge(
+      JSON.parse(JSON.stringify(value))
+    )
+  );
+}
+
 export function cartridgeCurator(
   cartridge: Cartridge
 ): string | undefined {
