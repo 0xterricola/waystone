@@ -28,6 +28,8 @@ import {
   isBuiltinTheme, exportTheme
 } from './themes/theme';
 import './styles.css';
+import { TitleLandscape } from './ui/TitleLandscape';
+import './ui/retro.css';
 
 type InputAction = 'next' | 'previous' | 'eject' | 'latest';
 
@@ -721,19 +723,7 @@ function App() {
     return (
       <main className="title-screen">
         <div className="title-content">
-          <svg
-            className="waystone-mark"
-            viewBox="0 0 120 120"
-            aria-hidden="true"
-          >
-            <circle cx="60" cy="60" r="48"
-              fill="none" stroke="var(--ws-border)" />
-            <path d="M60 8L86 34V92L60 112L34 92V34Z"
-              fill="var(--ws-surface-raised)" stroke="currentColor"
-              strokeWidth="2" />
-            <path d="M60 28L74 60L60 92L46 60Z"
-              fill="currentColor" />
-          </svg>
+          <TitleLandscape />
 
           <h1>WAYSTONE</h1>
           <p>A playable interface for the social web.</p>

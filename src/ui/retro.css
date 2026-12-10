@@ -1,0 +1,163 @@
+/* Waystone retro design system */
+
+:root {
+  --ws-pixel: 3px;
+  --ws-font-ui: ui-monospace, Menlo, Monaco, monospace;
+  --ws-shadow: color-mix(
+    in srgb, var(--ws-background) 80%, var(--ws-border)
+  );
+}
+
+header, h1, h2, button, .hud, footer {
+  font-family: var(--ws-font-ui);
+}
+
+button, textarea {
+  border-radius: 0;
+}
+
+button:not(.atlas-dot) {
+  box-shadow: 0 var(--ws-pixel) 0 var(--ws-shadow);
+}
+
+button:not(:disabled):active {
+  transform: translateY(var(--ws-pixel));
+  box-shadow: none;
+}
+
+.cast,
+.empty,
+.atlas-cartridge,
+.pause-menu,
+.inventory-confirm {
+  border: 3px solid var(--ws-border);
+  box-shadow:
+    inset 0 0 0 3px var(--ws-background),
+    4px 4px 0 var(--ws-shadow);
+}
+
+.cast,
+.empty {
+  padding: 28px;
+}
+
+.atlas-cartridge {
+  min-height: 340px;
+}
+
+.atlas-enter {
+  border: 2px solid var(--ws-primary);
+  background: var(--ws-surface-raised);
+}
+
+.atlas-dot {
+  border-radius: 0;
+  width: 9px;
+  height: 9px;
+}
+
+.inventory-item.selected,
+.pause-item.selected,
+.theme-item.selected {
+  box-shadow: inset 4px 0 0 var(--ws-primary);
+}
+
+.cartridge-art,
+.waystone-mark {
+  shape-rendering: crispEdges;
+}
+
+.title-content h1 {
+  font-weight: 900;
+  letter-spacing: normal;
+  text-shadow: 4px 4px 0 var(--ws-surface-raised);
+}
+
+.start-button {
+  border-width: 3px;
+  padding: 16px 32px;
+}
+
+.author {
+  font-family: var(--ws-font-ui);
+}
+
+button:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid var(--ws-focus);
+  outline-offset: 4px;
+}
+
+@media (max-width: 480px) {
+  .console {
+    padding: 20px 12px;
+  }
+
+  .cast,
+  .empty {
+    padding: 20px;
+  }
+
+  .cast p {
+    font-size: 18px;
+  }
+
+  header,
+  .hud,
+  .controls {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled):active {
+    transform: none;
+  }
+}
+
+/* Title landscape */
+.title-content {
+  width: min(680px, 100%);
+}
+
+.title-landscape {
+  display: block;
+  width: 100%;
+  border: 3px solid var(--ws-border);
+  image-rendering: pixelated;
+  box-shadow: 5px 5px 0 var(--ws-shadow);
+}
+
+.waystone-rune {
+  animation: rune-glow 3s ease-in-out infinite;
+}
+
+.landscape-stars {
+  animation: rune-glow 5s ease-in-out infinite;
+}
+
+.landscape-particles {
+  animation: particle-float 4s steps(4, end) infinite;
+}
+
+@keyframes rune-glow {
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
+}
+
+@keyframes particle-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.title-screen {
+  padding-bottom: 72px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waystone-rune,
+  .landscape-stars,
+  .landscape-particles {
+    animation: none;
+  }
+}
