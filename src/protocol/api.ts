@@ -134,20 +134,33 @@ const asId = (v: unknown) => (typeof v === 'string' && /^\d{1,16}$/.test(v) ? Nu
 const idsAsNumbers = (key: string, value: unknown) =>
   ID_KEYS.has(key) ? asId(value) : key === 'mentions' && Array.isArray(value) ? value.map(asId) : value;
 
-async function get<T>(network: Network, path: string): Promise<T> {
+async function get<T>(
+  network: Network,
+  path: string,
+  signal?: AbortSignal
+): Promise<T> {
+  signal?.throwIfAborted();
   await (network === 'hypersnap' ? hypersnapReady : farcasterReady);
+  signal?.throwIfAborted();
+
   const ctrl = new AbortController();
+  const abort = () => ctrl.abort(signal?.reason);
+
+  signal?.addEventListener('abort', abort, { once: true });
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
     const res = await fetch(NETWORKS[network].node + path, { signal: ctrl.signal });
     if (!res.ok) throw new Error(`Node returned ${res.status}`);
     return JSON.parse(await res.text(), idsAsNumbers) as T;
   } catch (e) {
+    if (signal?.aborted) throw signal.reason;
+
     // A timeout reads "signal is aborted without reason": say what happened instead
     if ((e as Error)?.name === 'AbortError') throw new Error(`The ${NETWORKS[network].label} node took too long to answer. Try again in a moment.`);
     throw e;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -169,19 +182,53 @@ export async function getCastCounts(hashes: string[], viewer?: number): Promise<
 const MAX_ACTIVE = 8;
 let active = 0;
 const waiting: (() => void)[] = [];
-function limited<T>(fn: () => Promise<T>): Promise<T> {
+function limited<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
+
+    const cancelQueued = () => {
+      const index = waiting.indexOf(run);
+
+      if (index >= 0) {
+        waiting.splice(index, 1);
+        reject(signal?.reason);
+      }
+    };
+
     const run = () => {
+      signal?.removeEventListener('abort', cancelQueued);
+
       active++;
-      fn()
+
+      Promise.resolve()
+        .then(() => {
+          signal?.throwIfAborted();
+          return fn();
+        })
         .then(resolve, reject)
         .finally(() => {
           active--;
           waiting.shift()?.();
         });
     };
-    if (active < MAX_ACTIVE) run();
-    else waiting.push(run);
+
+    if (active < MAX_ACTIVE) {
+      run();
+    } else {
+      waiting.push(run);
+
+      signal?.addEventListener(
+        'abort',
+        cancelQueued,
+        { once: true }
+      );
+    }
   });
 }
 
@@ -235,11 +282,27 @@ function chainOf(c: any, castId: (c: any) => CastId | undefined): Cast['chain'] 
   return { index: c.index, count: c.count, ...(root ? { root } : {}) };
 }
 
-export async function getCastsByFid(network: Network, fid: number, pageSize: number): Promise<Cast[]> {
-  const d = await limited(() =>
-    get<{ messages: unknown[] }>(network, `/v1/castsByFid?fid=${fid}&pageSize=${pageSize}&reverse=true`),
+export async function getCastsByFid(
+  network: Network,
+  fid: number,
+  pageSize: number,
+  signal?: AbortSignal
+): Promise<Cast[]> {
+  const d = await limited(
+    () => get<{ messages: unknown[] }>(
+      network,
+      `/v1/castsByFid?fid=${fid}&pageSize=${pageSize}&reverse=true`,
+      signal
+    ),
+    signal
   );
-  return (d.messages ?? []).map((m) => toCast(network, m)).filter((c): c is Cast => !!c);
+
+  signal?.throwIfAborted();
+
+  return (Array.isArray(d.messages) ? d.messages : [])
+    .slice(0, pageSize)
+    .map(m => toCast(network, m))
+    .filter((c): c is Cast => !!c);
 }
 
 /** When an account cast, liked or recast since `since` (ms), and with which key: newest pages first,
