@@ -308,6 +308,14 @@ function Reader({
   }
 
   useEffect(() => {
+    const leonidaPost = document.querySelector<HTMLElement>(
+      'html[data-theme="waystone.leonida"] .console > article.cast'
+    );
+
+    if (leonidaPost) {
+      leonidaPost.scrollTop = 0;
+    }
+
     window.scrollTo({
       top: 0,
       behavior: 'instant'
@@ -1330,7 +1338,27 @@ function App() {
     }
   }
 
-  const connected = useGamepad(handleGamepad, !active && !inventory && !paused);
+  const connected = useGamepad(
+    handleGamepad,
+    !active && !inventory && !paused,
+    delta => {
+      if (!started || !active || inventory || paused || busy) {
+        return false;
+      }
+
+      const post = document.querySelector<HTMLElement>(
+        'html[data-theme="waystone.leonida"] .console > article.cast'
+      );
+
+      if (!post) return false;
+
+      if (post.scrollHeight > post.clientHeight) {
+        post.scrollTop += delta;
+      }
+
+      return true;
+    }
+  );
 
 
   useEffect(() => {
