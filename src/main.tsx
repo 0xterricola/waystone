@@ -2,7 +2,7 @@ import {
   collectArrivals, reconcileUnread
 } from './reader/notifications';
 import { DialogueText } from './ui/DialogueText';
-import { Attachments } from './ui/Attachments';
+import { Attachments, QuotedCast } from './ui/Attachments';
 import { AUDIO_PALETTES } from './audio/palettes';
 import {
   findDuplicateCartridge, importCartridgeFile
@@ -88,6 +88,16 @@ function Post({ cast }: { cast: Cast }) {
           </div>
         </div>
       </div>
+
+      {cast.parent && (
+        <div className="parent-context">
+          <QuotedCast
+            network={cast.network}
+            reference={cast.parent}
+            label="REPLYING TO"
+          />
+        </div>
+      )}
 
       <DialogueText text={cast.text} />
 

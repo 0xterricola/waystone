@@ -83,12 +83,14 @@ function UrlAttachment({ value }: { value: string }) {
   );
 }
 
-function QuotedCast({
+export function QuotedCast({
   network,
-  reference
+  reference,
+  label = 'QUOTED POST'
 }: {
   network: Cast['network'];
   reference: CastId;
+  label?: string;
 }) {
   const [quoted, setQuoted] = useState<Cast | null>(null);
   const [profile, setProfile] = useState<Profile>();
@@ -135,7 +137,7 @@ function QuotedCast({
   if (!quoted) {
     return (
       <div className="attachment-card">
-        <small>QUOTED POST</small>
+        <small>{label}</small>
         <span>
           {loading ? 'Loading conversation…' : 'Post unavailable'}
         </span>
@@ -145,7 +147,7 @@ function QuotedCast({
 
   return (
     <section className="attachment-card quoted-cast">
-      <small>QUOTED POST</small>
+      <small>{label}</small>
 
       <div className="quoted-character">
         <Portrait

@@ -574,3 +574,21 @@ a.attachment-card:focus-visible,
 .quoted-media .attachment-image img {
   max-height: 240px;
 }
+
+/* Parent conversation context */
+.parent-context {
+  margin-top: 16px;
+  margin-bottom: 8px;
+}
+
+.parent-context .quoted-cast {
+  border-left-color: var(--ws-border);
+}
+
+.parent-context .quoted-text {
+  font-size: 15px;
+}
+
+.parent-context .attachment-image img {
+  max-height: 180px;
+}
