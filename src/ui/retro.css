@@ -1071,3 +1071,42 @@ html[data-theme="waystone.leonida"] .portrait img {
   object-fit: cover;
   border-radius: 50%;
 }
+
+/* Shared controls reference */
+.controls-reference {
+  display: grid;
+  gap: 16px;
+}
+
+.controls-reference table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.controls-reference th,
+.controls-reference td {
+  padding: 9px 6px;
+  text-align: left;
+  border-bottom: 1px solid var(--ws-border);
+  overflow-wrap: anywhere;
+}
+
+.controls-reference thead th {
+  color: var(--ws-primary);
+}
+
+.controls-reference tbody th {
+  font-weight: normal;
+}
+
+.controls-reference td {
+  color: var(--ws-text);
+}
+
+.controls-note {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ws-text-muted);
+}

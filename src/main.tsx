@@ -911,6 +911,7 @@ function App() {
   }, []);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [pauseSelection, setPauseSelection] = useState(0);
   const [theme, setTheme] = useState(loadTheme);
   const [appearance, setAppearance] = useState(false);
@@ -1109,6 +1110,7 @@ function App() {
 
   function openPause() {
     if (busy) return;
+    setControlsOpen(false);
     setPauseSelection(0);
     setAudioOpen(false);
     setAppearance(false);
@@ -1132,6 +1134,11 @@ function App() {
   }
 
   function selectPauseAction(i: number) {
+    if (i === 7) {
+      setControlsOpen(true);
+      return;
+    }
+
     if (i === 6) {
       toggleLiveReplies();
       return;
@@ -1184,6 +1191,18 @@ function App() {
       return;
     }
     if (paused) {
+      if (controlsOpen) {
+        if (action === 'start') {
+          setControlsOpen(false);
+          setPaused(false);
+        } else if (
+          action === 'back' || action === 'select'
+        ) {
+          setControlsOpen(false);
+        }
+        return;
+      }
+
       if (audioOpen) {
         if (action === 'start') {
           setAudioOpen(false);
@@ -1223,7 +1242,7 @@ function App() {
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(6, i + 1));
+        setPauseSelection(i => Math.min(7, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -1326,11 +1345,26 @@ function App() {
         )
       ) return;
 
+      if (paused && controlsOpen) {
+        if (event.key.toLowerCase() === 'm') {
+          event.preventDefault();
+          setControlsOpen(false);
+          setPaused(false);
+        } else if (
+          event.key === 'Escape' ||
+          event.key === 'Enter'
+        ) {
+          event.preventDefault();
+          setControlsOpen(false);
+        }
+        return;
+      }
+
       if (paused && audioOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
           setAudioOpen(false);
-        } else if (event.key.toLowerCase() === 'p') {
+        } else if (event.key.toLowerCase() === 'm') {
           event.preventDefault();
           setAudioOpen(false);
           setPaused(false);
@@ -1349,7 +1383,11 @@ function App() {
       }
 
       if (paused && appearance) {
-        if (event.key === 'Escape') {
+        if (event.key.toLowerCase() === 'm') {
+          event.preventDefault();
+          setAppearance(false);
+          setPaused(false);
+        } else if (event.key === 'Escape') {
           event.preventDefault();
           appearanceBack();
         } else if (event.key.startsWith('Arrow')) {
@@ -1368,7 +1406,7 @@ function App() {
 
       if (paused) {
         if (event.key === 'Escape' ||
-            event.key.toLowerCase() === 'p') {
+            event.key.toLowerCase() === 'm') {
           event.preventDefault();
           setPaused(false);
         } else if (event.key.startsWith('Arrow')) {
@@ -1386,7 +1424,7 @@ function App() {
       }
 
       if (started && !busy &&
-          event.key.toLowerCase() === 'p') {
+          event.key.toLowerCase() === 'm') {
         event.preventDefault();
         openPause();
         return;
@@ -1408,6 +1446,24 @@ function App() {
         event.preventDefault();
         if (inventory) inventoryBack();
         else openInventory();
+      } else if (
+        started && !active && !inventory && !busy &&
+        event.key.startsWith('Arrow')
+      ) {
+        event.preventDefault();
+        handleGamepad(
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowRight'
+            ? 'next' : 'previous'
+        );
+      } else if (
+        started && !active && !inventory && !busy &&
+        event.key === 'Enter' &&
+        !(target instanceof HTMLButtonElement) &&
+        !(target instanceof HTMLAnchorElement)
+      ) {
+        event.preventDefault();
+        handleGamepad('select');
       } else if (
         inventory && inventoryMode === 'menu' &&
         !busy && event.key.startsWith('Arrow')
@@ -1432,6 +1488,7 @@ function App() {
     started, active, busy, inventory, inventoryMode,
     inventorySelection, selection, library, input,
     paused, pauseSelection, appearance, themeSelection,
+    controlsOpen,
     audioOpen, audioSelection,
     themeMode, themeInput, customThemes, theme
   ]);
@@ -1513,7 +1570,7 @@ function App() {
           className="pause-open"
           disabled={busy}
           onClick={openPause}
-        >Pause</button>
+        >Menu {connected ? '· Options' : '· M'}</button>
       </header>
 
       {active ? (
@@ -1779,7 +1836,7 @@ function App() {
             className="inventory-open"
             onClick={openInventory}
           >
-            △ Inventory
+            {connected ? '△' : 'I'} Inventory
           </button>
         </section>
       )}
@@ -1798,6 +1855,17 @@ function App() {
         </div>
       )}
 
+      {!connected && (
+        <div className="gamepad-hints">
+          {active
+            ? 'Arrow keys · Enter Interact · Home Latest · Esc Return'
+            : inventory
+              ? 'Arrow keys · Enter Select · Esc Back'
+              : 'Arrow keys · Enter World · I Inventory · Esc Back'}
+          {' · M Menu'}
+        </div>
+      )}
+
       <footer>
         Find your people. Choose your path.
       </footer>
@@ -1808,16 +1876,65 @@ function App() {
         aria-labelledby="pause-heading"
         onCancel={event => {
           event.preventDefault();
-          if (audioOpen) setAudioOpen(false);
+          if (controlsOpen) setControlsOpen(false);
+          else if (audioOpen) setAudioOpen(false);
           else if (appearance) appearanceBack();
           else setPaused(false);
         }}
       >
         <h2 id="pause-heading">
-          {audioOpen ? 'Audio' : appearance ? 'Appearance' : 'Paused'}
+          {controlsOpen ? 'Controls' :
+            audioOpen ? 'Audio' :
+            appearance ? 'Appearance' : 'Menu'}
         </h2>
 
-        {audioOpen ? (
+        {controlsOpen ? (
+          <section className="controls-reference">
+            <table>
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th>Computer</th>
+                  <th>PS5</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[
+                  ['Start', 'Enter', '✕ / Options'],
+                  ['Navigate', 'Arrow keys', 'D-pad / Left stick'],
+                  ['Select / Interact', 'Enter', '✕ Cross'],
+                  ['Return', 'Esc', '○ Circle'],
+                  ['Menu', 'M', 'Options'],
+                  ['Inventory (Atlas)', 'I', '△ Triangle'],
+                  ['Latest (Feed)', 'Home', '△ Triangle'],
+                  ['Previous', '← / ↑', 'L1'],
+                  ['Next', '→ / ↓', 'R1']
+                ].map(([action, keyboard, gamepad]) => (
+                  <tr key={action}>
+                    <th scope="row">{action}</th>
+                    <td>{keyboard}</td>
+                    <td>{gamepad}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+
+            <p className="controls-note">
+              Connect a standard USB or Bluetooth controller
+              and press a button to activate it.
+              Keep the browser window focused.
+              Mouse controls are also supported.
+            </p>
+
+            <button onClick={() => setControlsOpen(false)}>
+              Return to menu
+            </button>
+
+            <small>
+              Esc / ○ Back · M / Options Resume
+            </small>
+          </section>
+        ) : audioOpen ? (
           <div className="audio-menu">
             {[
               ['Sound palette', soundPalette.name],
@@ -1967,7 +2084,8 @@ function App() {
             'Return to Atlas',
             'Return to title',
             'Audio',
-            `Live World replies: ${includeLiveReplies ? 'On' : 'Off'}`
+            `Live World replies: ${includeLiveReplies ? 'On' : 'Off'}`,
+            'Controls'
           ].map((label, i) => (
             <button
               key={i}
