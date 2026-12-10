@@ -844,3 +844,22 @@ html[data-theme="waystone.leonida"] body {
   background-repeat: no-repeat;
   background-attachment: fixed;
 }
+
+/* Full-viewport Leonida environment */
+html[data-theme="waystone.leonida"] {
+  min-height: 100%;
+}
+
+html[data-theme="waystone.leonida"] body {
+  min-height: 100dvh;
+  background-size: cover;
+  background-position: center center;
+  background-attachment: fixed;
+}
+
+html[data-theme="waystone.leonida"] #root {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
