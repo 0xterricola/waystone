@@ -954,3 +954,120 @@ html[data-theme="waystone.leonida"] .explore-conversation:disabled {
   background: var(--ws-surface);
   color: var(--ws-text-muted);
 }
+
+/* Leonida illustrated handheld */
+@media (min-width: 800px) and (min-height: 600px) {
+  html[data-theme="waystone.leonida"] {
+    --leonida-art-height: 100dvh;
+    --leonida-art-width: calc(var(--leonida-art-height) * 1697 / 927);
+  }
+
+  html[data-theme="waystone.leonida"] body::after {
+    content: '';
+    position: fixed;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+    width: var(--leonida-art-width);
+    height: var(--leonida-art-height);
+    background: url('../themes/leonida/handheld.png')
+      center / contain no-repeat;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  html[data-theme="waystone.leonida"] .console {
+    position: fixed;
+    box-sizing: border-box;
+    top: calc(var(--leonida-art-height) * 76 / 927);
+    left: calc(50% - var(--leonida-art-height) * 3.5 / 927);
+    transform: translateX(-50%);
+    width: calc(var(--leonida-art-height) * 400 / 927);
+    height: calc(var(--leonida-art-height) * 780 / 927);
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    padding: 28px 16px 24px;
+    border: 0;
+    border-radius: 24px;
+    background: var(--ws-background);
+    box-shadow: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+  }
+
+  html[data-theme="waystone.leonida"] .console::before,
+  html[data-theme="waystone.leonida"] .console::after {
+    display: none;
+  }
+
+  html[data-theme="waystone.leonida"] .console::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Leonida handheld title screen */
+@media (min-width: 800px) and (min-height: 600px) {
+  html[data-theme="waystone.leonida"] .title-screen {
+    position: fixed;
+    box-sizing: border-box;
+    inset: auto;
+    top: calc(var(--leonida-art-height) * 76 / 927);
+    left: calc(50% - var(--leonida-art-height) * 3.5 / 927);
+    transform: translateX(-50%);
+    width: calc(var(--leonida-art-height) * 400 / 927);
+    height: calc(var(--leonida-art-height) * 780 / 927);
+    min-height: 0;
+    max-width: none;
+    margin: 0;
+    padding: 28px 16px 24px;
+    border-radius: 24px;
+    background: var(--ws-background);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  html[data-theme="waystone.leonida"] .title-content {
+    position: relative;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+  }
+
+  html[data-theme="waystone.leonida"] .title-content svg {
+    max-width: 100%;
+    height: auto;
+  }
+
+  html[data-theme="waystone.leonida"] .title-content h1 {
+    font-size: clamp(24px, 4dvh, 44px);
+  }
+
+  html[data-theme="waystone.leonida"] .title-status {
+    position: absolute;
+    inset: auto 0 24px;
+    text-align: center;
+    font-size: 11px;
+  }
+}
+
+/* Leonida circular profile pictures */
+html[data-theme="waystone.leonida"] .portrait {
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+html[data-theme="waystone.leonida"] .portrait img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
