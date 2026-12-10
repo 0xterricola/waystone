@@ -1,3 +1,4 @@
+import { getReplies } from './protocol/api';
 import {
   collectArrivals, reconcileUnread
 } from './reader/notifications';
@@ -51,7 +52,12 @@ import {
 } from './ui/audio';
 import './ui/retro.css';
 
-type InputAction = 'next' | 'previous' | 'eject' | 'latest';
+type InputAction =
+  | 'next'
+  | 'previous'
+  | 'eject'
+  | 'latest'
+  | 'explore';
 
 function Post({ cast }: { cast: Cast }) {
   const [profile, setProfile] = useState<Profile>();
@@ -168,14 +174,89 @@ function Reader({
 
   const cast = shown[index];
 
+  const [conversation, setConversation] =
+    useState<Cast | null>(null);
+  const [replies, setReplies] = useState<Cast[]>([]);
+  const [replyIndex, setReplyIndex] = useState(0);
+  const [repliesLoading, setRepliesLoading] = useState(false);
+  const [repliesError, setRepliesError] = useState(false);
+
+  const reply = replies[replyIndex];
+  const displayedCast = conversation ? reply : cast;
+
   useEffect(() => {
-    if (cast?.hash) {
-      window.scrollTo({
-        top: 0,
-        behavior: 'instant'
-      });
-    }
-  }, [cast?.hash]);
+    if (!conversation) return;
+
+    let active = true;
+
+    setRepliesLoading(true);
+    setRepliesError(false);
+
+    getReplies(
+      conversation.network,
+      {
+        fid: conversation.fid,
+        hash: conversation.hash
+      },
+      50
+    ).then(items => {
+      if (!active) return;
+
+      const unique = new Map<string, Cast>();
+
+      for (const item of items) {
+        if (
+          item.parent?.fid === conversation.fid &&
+          item.parent.hash.toLowerCase() ===
+            conversation.hash.toLowerCase()
+        ) {
+          unique.set(item.hash.toLowerCase(), item);
+        }
+      }
+
+      setReplies(
+        [...unique.values()]
+          .sort((a, b) => a.ts - b.ts)
+          .slice(0, 50)
+      );
+    }).catch(() => {
+      if (active) setRepliesError(true);
+    }).finally(() => {
+      if (active) setRepliesLoading(false);
+    });
+
+    return () => { active = false; };
+  }, [conversation]);
+
+  function openConversation() {
+    if (!cast || conversation) return;
+
+    setSelectedHash(cast.hash);
+    setInitializing(false);
+    setReplies([]);
+    setReplyIndex(0);
+    setRepliesError(false);
+    setRepliesLoading(true);
+    setConversation(cast);
+  }
+
+  function closeConversation() {
+    if (!conversation) return;
+
+    setSelectedHash(conversation.hash);
+    setConversation(null);
+    setReplies([]);
+    setReplyIndex(0);
+    setRepliesLoading(false);
+    setRepliesError(false);
+  }
+
+  useEffect(() => {
+    window.scrollTo({
+      top: 0,
+      behavior: 'instant'
+    });
+  }, [displayedCast?.hash, conversation?.hash]);
 
   useEffect(() => {
     const liveHashes = new Set(feed.casts.map(c => c.hash));
@@ -224,6 +305,24 @@ function Reader({
 
   function dispatch(action: InputAction) {
     if (paused) return;
+
+    if (conversation) {
+      if (action === 'eject') {
+        closeConversation();
+      } else if (action === 'next') {
+        setReplyIndex(i =>
+          Math.min(Math.max(0, replies.length - 1), i + 1)
+        );
+      } else if (action === 'previous') {
+        setReplyIndex(i => Math.max(0, i - 1));
+      }
+      return;
+    }
+
+    if (action === 'explore') {
+      openConversation();
+      return;
+    }
     if (action === 'eject') {
       onEject();
       return;
@@ -274,6 +373,16 @@ function Reader({
         Escape: 'eject'
       };
 
+      if (
+        event.key === 'Enter' &&
+        !(target instanceof HTMLButtonElement) &&
+        !(target instanceof HTMLAnchorElement)
+      ) {
+        event.preventDefault();
+        dispatch('explore');
+        return;
+      }
+
       const action = actions[event.key];
       if (action) {
         event.preventDefault();
@@ -283,7 +392,62 @@ function Reader({
 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shown, index, onEject, paused]);
+  }, [
+    shown, index, onEject, paused,
+    conversation, replies, replyIndex
+  ]);
+
+  if (conversation) {
+    return (
+      <>
+        <div className="hud">
+          <span>CONVERSATION</span>
+          <span>
+            {repliesLoading ? 'LOADING' :
+              repliesError ? 'UNAVAILABLE' : 'REPLIES'}
+          </span>
+          <span>
+            {reply ? replyIndex + 1 : 0}/{replies.length}
+          </span>
+        </div>
+
+        {reply ? (
+          <Post key={reply.hash} cast={reply} />
+        ) : (
+          <div className="empty conversation-empty">
+            <small>CONVERSATION</small>
+            <p>
+              {repliesLoading
+                ? 'Discovering replies…'
+                : repliesError
+                  ? 'Conversation unavailable.'
+                  : 'No replies found.'}
+            </p>
+          </div>
+        )}
+
+        <div className="controls">
+          <button
+            disabled={replyIndex === 0}
+            onClick={() => dispatch('previous')}
+          >← Previous</button>
+
+          <button onClick={() => dispatch('eject')}>
+            Return
+          </button>
+
+          <button
+            disabled={replyIndex + 1 >= replies.length}
+            onClick={() => dispatch('next')}
+          >Next →</button>
+        </div>
+
+        <p className="gamepad-hints">
+          D-pad Navigate · ○ Return
+        </p>
+      </>
+    );
+  }
 
   return (
     <>
@@ -334,6 +498,14 @@ function Reader({
           onClick={() => dispatch('next')}
         >Older →</button>
       </div>
+
+      <button
+        className="explore-conversation"
+        disabled={!cast}
+        onClick={() => dispatch('explore')}
+      >
+        ✕ Explore conversation
+      </button>
     </>
   );
 }
@@ -761,7 +933,9 @@ function App() {
 
     if (active) {
       if (action === 'back') {
-        setActive(null);
+        controller.current?.('eject');
+      } else if (action === 'select') {
+        controller.current?.('explore');
       } else if (action === 'inventory') {
         controller.current?.('latest');
       } else if (

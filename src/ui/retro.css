@@ -592,3 +592,30 @@ a.attachment-card:focus-visible,
 .parent-context .attachment-image img {
   max-height: 180px;
 }
+
+/* Conversation exploration */
+.explore-conversation {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  border-color: var(--ws-primary);
+  color: var(--ws-primary);
+  background: var(--ws-surface-raised);
+}
+
+.conversation-empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.conversation-empty small {
+  color: var(--ws-primary);
+  letter-spacing: 2px;
+}
+
+.conversation-empty p {
+  color: var(--ws-text-muted);
+}
