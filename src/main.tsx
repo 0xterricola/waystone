@@ -57,10 +57,12 @@ function Post({ cast }: { cast: Cast }) {
 function Reader({
   cartridge,
   onEject,
-  controller
+  controller,
+  paused
 }: {
   cartridge: Cartridge | 'live';
   onEject: () => void;
+  paused: boolean;
   controller: {
     current: ((action: InputAction) => void) | null
   };
@@ -125,6 +127,7 @@ function Reader({
   ]);
 
   function dispatch(action: InputAction) {
+    if (paused) return;
     if (action === 'eject') {
       onEject();
       return;
@@ -181,7 +184,7 @@ function Reader({
 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shown, index, onEject]);
+  }, [shown, index, onEject, paused]);
 
   return (
     <>
@@ -238,6 +241,12 @@ function Reader({
 
 function App() {
   const [started, setStarted] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [pauseSelection, setPauseSelection] = useState(0);
+  const [fullscreen, setFullscreen] =
+    useState(!!document.fullscreenElement);
+  const [fullscreenError, setFullscreenError] = useState('');
+  const pauseMenu = useRef<HTMLDialogElement>(null);
   const [library, setLibrary] = useState(loadLibrary);
   const [active, setActive] =
     useState<Cartridge | 'live' | null>(null);
@@ -302,6 +311,59 @@ function App() {
     ((action: InputAction) => void) | null
   >(null);
 
+  useEffect(() => {
+    const dialog = pauseMenu.current;
+    if (!dialog) return;
+
+    if (paused && !dialog.open) dialog.showModal();
+    else if (!paused && dialog.open) dialog.close();
+  }, [paused]);
+
+  useEffect(() => {
+    const update = () =>
+      setFullscreen(!!document.fullscreenElement);
+
+    document.addEventListener('fullscreenchange', update);
+    return () =>
+      document.removeEventListener('fullscreenchange', update);
+  }, []);
+
+  function openPause() {
+    if (busy) return;
+    setPauseSelection(0);
+    setFullscreenError('');
+    setPaused(true);
+  }
+
+  async function toggleFullscreen() {
+    setFullscreenError('');
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      setFullscreenError(
+        'Select fullscreen using your mouse or keyboard.'
+      );
+    }
+  }
+
+  function selectPauseAction(i: number) {
+    if (i === 0) {
+      setPaused(false);
+    } else if (i === 1) {
+      void toggleFullscreen();
+    } else if (i === 2 || i === 3) {
+      setActive(null);
+      setInventory(false);
+      setInventoryMode('menu');
+      setPaused(false);
+      if (i === 3) setStarted(false);
+    }
+  }
+
   function handleGamepad(action: GamepadAction) {
     if (!started) {
       if (action === 'select' || action === 'start') {
@@ -309,6 +371,24 @@ function App() {
       }
       return;
     }
+    if (paused) {
+      if (action === 'start' || action === 'back') {
+        setPaused(false);
+      } else if (action === 'next') {
+        setPauseSelection(i => Math.min(3, i + 1));
+      } else if (action === 'previous') {
+        setPauseSelection(i => Math.max(0, i - 1));
+      } else if (action === 'select') {
+        selectPauseAction(pauseSelection);
+      }
+      return;
+    }
+
+    if (action === 'start') {
+      openPause();
+      return;
+    }
+
     if (active) {
       if (action === 'back') {
         setActive(null);
@@ -375,7 +455,7 @@ function App() {
     }
   }
 
-  const connected = useGamepad(handleGamepad, !active && !inventory);
+  const connected = useGamepad(handleGamepad, !active && !inventory && !paused);
 
 
   useEffect(() => {
@@ -390,6 +470,32 @@ function App() {
           target.isContentEditable
         )
       ) return;
+
+      if (paused) {
+        if (event.key === 'Escape' ||
+            event.key.toLowerCase() === 'p') {
+          event.preventDefault();
+          setPaused(false);
+        } else if (event.key.startsWith('Arrow')) {
+          event.preventDefault();
+          handleGamepad(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight'
+              ? 'next' : 'previous'
+          );
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          selectPauseAction(pauseSelection);
+        }
+        return;
+      }
+
+      if (started && !busy &&
+          event.key.toLowerCase() === 'p') {
+        event.preventDefault();
+        openPause();
+        return;
+      }
 
       if (!started && event.key === 'Enter') {
         event.preventDefault();
@@ -429,7 +535,8 @@ function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [
     started, active, busy, inventory, inventoryMode,
-    inventorySelection, selection, library, input
+    inventorySelection, selection, library, input,
+    paused, pauseSelection
   ]);
 
   async function add() {
@@ -500,6 +607,11 @@ function App() {
         <span className="controller-status">
           {connected ? '● CONTROLLER' : '○ KEYBOARD'} · V0.3
         </span>
+        <button
+          className="pause-open"
+          disabled={busy}
+          onClick={openPause}
+        >Pause</button>
       </header>
 
       {active ? (
@@ -507,6 +619,7 @@ function App() {
           cartridge={active}
           onEject={() => setActive(null)}
           controller={controller}
+          paused={paused}
         />
       ) : inventory ? (
         <section className="library inventory">
@@ -708,6 +821,50 @@ function App() {
       <footer>
         Find your people. Choose your path.
       </footer>
+
+      <dialog
+        ref={pauseMenu}
+        className="pause-menu"
+        aria-labelledby="pause-heading"
+        onCancel={event => {
+          event.preventDefault();
+          setPaused(false);
+        }}
+      >
+        <h2 id="pause-heading">Paused</h2>
+
+        <div className="pause-actions">
+          {[
+            'Resume',
+            fullscreen ? 'Exit fullscreen' : 'Enter fullscreen',
+            'Return to Atlas',
+            'Return to title'
+          ].map((label, i) => (
+            <button
+              key={i}
+              className={
+                'pause-item' +
+                (pauseSelection === i ? ' selected' : '')
+              }
+              onFocus={() => setPauseSelection(i)}
+              onClick={() => selectPauseAction(i)}
+            >
+              {pauseSelection === i ? '▸ ' : '　'}
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {fullscreenError && (
+          <p role="alert">{fullscreenError}</p>
+        )}
+
+        <small>
+          {connected
+            ? 'D-pad Navigate · ✕ Select · ○ Resume'
+            : 'Arrow keys · Enter · Escape'}
+        </small>
+      </dialog>
     </main>
   );
 }

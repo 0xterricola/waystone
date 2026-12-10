@@ -310,3 +310,54 @@ footer {
   padding: 6px 10px;
   font-size: 12px;
 }
+
+/* Pause menu */
+.pause-open {
+  padding: 8px 12px;
+  font-size: 12px;
+}
+
+.pause-menu {
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 32px;
+  background: #101418;
+  color: #dce7cf;
+  border: 2px solid #63786b;
+}
+
+.pause-menu::backdrop {
+  background: rgba(5, 8, 7, .86);
+}
+
+.pause-menu h2 {
+  margin: 0 0 24px;
+  font-size: 26px;
+  text-align: center;
+}
+
+.pause-actions {
+  display: grid;
+  gap: 12px;
+}
+
+.pause-item {
+  text-align: left;
+  padding: 18px;
+}
+
+.pause-item.selected {
+  background: #24342d;
+  color: #a4d8bb;
+  border-color: #a4d8bb;
+}
+
+.pause-menu small {
+  display: block;
+  text-align: center;
+  margin-top: 24px;
+}
+
+:fullscreen .console {
+  min-height: 100dvh;
+}
