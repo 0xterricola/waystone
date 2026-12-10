@@ -203,9 +203,15 @@ export function Attachments({
 }) {
   if (!embeds.length) return null;
 
+  const visible = embeds.slice(0, 8);
+  const ordered = [
+    ...visible.filter(embed => embed.url),
+    ...visible.filter(embed => !embed.url && embed.castId)
+  ];
+
   return (
     <div className="dialogue-attachments">
-      {embeds.slice(0, 8).map((embed, i) => (
+      {ordered.map((embed, i) => (
         <div key={`${i}:${embed.url ?? embed.castId?.hash}`}>
           {embed.url ? (
             <UrlAttachment value={embed.url} />
