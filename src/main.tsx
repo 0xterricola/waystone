@@ -22,7 +22,10 @@ import {
 } from './cartridges/cartridge';
 import {
   applyTheme, loadTheme, saveTheme,
-  BUILTIN_THEMES, type Theme
+  BUILTIN_THEMES, type Theme,
+  loadCustomThemes, saveCustomThemes,
+  addCustomTheme, removeCustomTheme,
+  isBuiltinTheme, exportTheme
 } from './themes/theme';
 import './styles.css';
 
@@ -251,10 +254,93 @@ function App() {
   const [appearance, setAppearance] = useState(false);
   const [themeSelection, setThemeSelection] = useState(0);
   const [themeError, setThemeError] = useState('');
+  const [customThemes, setCustomThemes] =
+    useState(loadCustomThemes);
+  const [themeMode, setThemeMode] =
+    useState<'list' | 'import' | 'remove'>('list');
+  const [themeInput, setThemeInput] = useState('');
+
+  const themes = [...BUILTIN_THEMES, ...customThemes];
+  const canRemoveTheme = customThemes.some(
+    item => item.id === theme.id
+  ) && !isBuiltinTheme(theme.id);
+
+  const themeMax = themes.length + (canRemoveTheme ? 2 : 1);
+
+  function appearanceBack() {
+    setThemeError('');
+    if (themeMode !== 'list') {
+      setThemeMode('list');
+    } else {
+      setAppearance(false);
+    }
+  }
+
+  function importCustom() {
+    try {
+      const next = addCustomTheme(customThemes, themeInput);
+      saveCustomThemes(next);
+      setCustomThemes(next);
+      setThemeSelection(BUILTIN_THEMES.length + next.length - 1);
+      setThemeMode('list');
+      setThemeInput('');
+      setThemeError('');
+    } catch (e) {
+      setThemeError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function deleteActiveTheme() {
+    if (!canRemoveTheme) return;
+
+    try {
+      const next = removeCustomTheme(customThemes, theme.id);
+      const fallback = BUILTIN_THEMES[0];
+
+      saveTheme(fallback);
+      applyTheme(fallback);
+      setTheme(fallback);
+
+      saveCustomThemes(next);
+      setCustomThemes(next);
+      setThemeSelection(0);
+      setThemeMode('list');
+      setThemeError('');
+    } catch (e) {
+      setThemeMode('list');
+      setThemeSelection(0);
+      setThemeError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function selectThemeAction(i: number) {
+    if (themeMode === 'import') {
+      if (themeInput.trim()) importCustom();
+      return;
+    }
+
+    if (themeMode === 'remove') {
+      deleteActiveTheme();
+      return;
+    }
+
+    setThemeError('');
+
+    if (i < themes.length) {
+      selectTheme(themes[i]);
+    } else if (i === themes.length) {
+      setThemeMode('import');
+    } else if (i === themes.length + 1) {
+      exportTheme(theme);
+    } else if (i === themes.length + 2 && canRemoveTheme) {
+      setThemeMode('remove');
+    }
+  }
 
   function openAppearance() {
+    setThemeMode('list');
     setThemeSelection(Math.max(
-      0, BUILTIN_THEMES.findIndex(t => t.id === theme.id)
+      0, themes.findIndex(t => t.id === theme.id)
     ));
     setThemeError('');
     setAppearance(true);
@@ -409,15 +495,17 @@ function App() {
           setAppearance(false);
           setPaused(false);
         } else if (action === 'back') {
-          setAppearance(false);
-        } else if (action === 'next') {
-          setThemeSelection(i =>
-            Math.min(BUILTIN_THEMES.length - 1, i + 1)
-          );
-        } else if (action === 'previous') {
+          appearanceBack();
+        } else if (
+          action === 'next' && themeMode === 'list'
+        ) {
+          setThemeSelection(i => Math.min(themeMax, i + 1));
+        } else if (
+          action === 'previous' && themeMode === 'list'
+        ) {
           setThemeSelection(i => Math.max(0, i - 1));
         } else if (action === 'select') {
-          selectTheme(BUILTIN_THEMES[themeSelection]);
+          selectThemeAction(themeSelection);
         }
         return;
       }
@@ -524,7 +612,7 @@ function App() {
       if (paused && appearance) {
         if (event.key === 'Escape') {
           event.preventDefault();
-          setAppearance(false);
+          appearanceBack();
         } else if (event.key.startsWith('Arrow')) {
           event.preventDefault();
           handleGamepad(
@@ -534,7 +622,7 @@ function App() {
           );
         } else if (event.key === 'Enter') {
           event.preventDefault();
-          selectTheme(BUILTIN_THEMES[themeSelection]);
+          selectThemeAction(themeSelection);
         }
         return;
       }
@@ -604,7 +692,8 @@ function App() {
   }, [
     started, active, busy, inventory, inventoryMode,
     inventorySelection, selection, library, input,
-    paused, pauseSelection, appearance, themeSelection
+    paused, pauseSelection, appearance, themeSelection,
+    themeMode, themeInput, customThemes, theme
   ]);
 
   async function add() {
@@ -896,7 +985,7 @@ function App() {
         aria-labelledby="pause-heading"
         onCancel={event => {
           event.preventDefault();
-          if (appearance) setAppearance(false);
+          if (appearance) appearanceBack();
           else setPaused(false);
         }}
       >
@@ -906,7 +995,7 @@ function App() {
 
         {appearance ? (
           <div className="appearance-menu">
-            {BUILTIN_THEMES.map((item, i) => (
+            {themeMode === 'list' && themes.map((item, i) => (
               <button
                 key={item.id}
                 className={
@@ -937,14 +1026,72 @@ function App() {
               </button>
             ))}
 
+            {themeMode === 'list' && (
+              <>
+                {[
+                  '+ Import theme',
+                  'Export active theme',
+                  'Remove active custom theme'
+                ].map((label, i) => (
+                  <button
+                    key={label}
+                    disabled={i === 2 && !canRemoveTheme}
+                    className={
+                      'theme-item' +
+                      (themeSelection === themes.length + i
+                        ? ' selected' : '')
+                    }
+                    onFocus={() =>
+                      setThemeSelection(themes.length + i)
+                    }
+                    onClick={() =>
+                      selectThemeAction(themes.length + i)
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </>
+            )}
+
+            {themeMode === 'import' && (
+              <>
+                <h2>Import theme JSON</h2>
+                <textarea
+                  value={themeInput}
+                  maxLength={32768}
+                  onChange={e => setThemeInput(e.target.value)}
+                  placeholder="Paste a Waystone theme JSON"
+                />
+                <button
+                  disabled={!themeInput.trim()}
+                  onClick={importCustom}
+                >
+                  Import theme
+                </button>
+              </>
+            )}
+
+            {themeMode === 'remove' && (
+              <>
+                <h2>Remove {theme.name}?</h2>
+                <p>Waystone will restore the default theme.</p>
+                <button onClick={deleteActiveTheme}>
+                  Confirm removal
+                </button>
+              </>
+            )}
+
             {themeError && <p role="alert">{themeError}</p>}
 
-            <button onClick={() => setAppearance(false)}>
-              Back
-            </button>
+            <button onClick={appearanceBack}>Back</button>
 
             <small>
-              D-pad Navigate · ✕ Apply · ○ Back
+              {themeMode === 'remove'
+                ? '✕ Confirm · ○ Cancel'
+                : themeMode === 'import'
+                  ? '✕ Import · ○ Back'
+                  : 'D-pad Navigate · ✕ Select · ○ Back'}
             </small>
           </div>
         ) : (

@@ -84,6 +84,82 @@ export const BUILTIN_THEMES = [
   parseTheme(field)
 ];
 
+const COLLECTION_KEY = 'waystone:themes:v1';
+const MAX_CUSTOM_THEMES = 64;
+
+export function isBuiltinTheme(id: string): boolean {
+  return BUILTIN_THEMES.some(
+    theme => theme.id.toLowerCase() === id.toLowerCase()
+  );
+}
+
+export function validateCollection(values: unknown): Theme[] {
+  if (!Array.isArray(values)) {
+    throw new Error('Invalid theme collection');
+  }
+
+  if (values.length > MAX_CUSTOM_THEMES) {
+    throw new Error('Theme collection limit reached');
+  }
+
+  const ids = new Set(
+    BUILTIN_THEMES.map(theme => theme.id.toLowerCase())
+  );
+
+  return values.map(value => {
+    const theme = parseTheme(value);
+    const id = theme.id.toLowerCase();
+
+    if (ids.has(id)) {
+      throw new Error(`Duplicate or reserved theme ID: ${theme.id}`);
+    }
+
+    ids.add(id);
+    return theme;
+  });
+}
+
+export function loadCustomThemes(): Theme[] {
+  try {
+    const stored = localStorage.getItem(COLLECTION_KEY);
+    return stored
+      ? validateCollection(JSON.parse(stored))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomThemes(values: Theme[]) {
+  const themes = validateCollection(values);
+
+  localStorage.setItem(
+    COLLECTION_KEY,
+    JSON.stringify(themes)
+  );
+}
+
+export function addCustomTheme(
+  collection: Theme[],
+  input: string
+): Theme[] {
+  const theme = importTheme(input);
+  return validateCollection([...collection, theme]);
+}
+
+export function removeCustomTheme(
+  collection: Theme[],
+  id: string
+): Theme[] {
+  if (isBuiltinTheme(id)) {
+    throw new Error('Built-in themes cannot be removed');
+  }
+
+  return validateCollection(
+    collection.filter(theme => theme.id !== id)
+  );
+}
+
 export function loadTheme(): Theme {
   try {
     const stored = localStorage.getItem(STORAGE_KEY);
