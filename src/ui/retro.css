@@ -1227,3 +1227,44 @@ html[data-theme="waystone.leonida"] .parent-context p {
     font-size: 10px;
   }
 }
+
+
+/* Cast classification */
+
+.cast-kind-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.cast-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.6px;
+  border: 1px solid currentColor;
+  background: var(--ws-background);
+  color: var(--ws-text-muted);
+}
+
+.cast-kind-reply {
+  color: var(--ws-primary);
+}
+
+.cast-kind-quote {
+  color: var(--ws-warning);
+}
+
+html[data-theme="waystone.leonida"] .cast-kind-row {
+  margin-bottom: 8px;
+}
+
+html[data-theme="waystone.leonida"] .cast-kind {
+  border-radius: 6px;
+  letter-spacing: 0.3px;
+}

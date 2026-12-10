@@ -1,3 +1,4 @@
+import { classifyCast } from './protocol/castKind';
 import { cartridgeCurator } from './cartridges/cartridge';
 import { usePersonalWorld } from './ui/PersonalWorld';
 import { CharacterProfile } from './ui/CharacterProfile';
@@ -77,6 +78,21 @@ function Post({ cast }: { cast: Cast }) {
 
   return (
     <article className="cast">
+      <div className="cast-kind-row">
+        {classifyCast(cast).map(kind => (
+          <span
+            key={kind}
+            className={`cast-kind cast-kind-${kind}`}
+          >
+            <span aria-hidden="true">
+              {kind === 'reply' ? '↳' :
+                kind === 'quote' ? '❝' : '◇'}
+            </span>
+            {kind === 'reply' ? 'REPLY CAST' :
+              kind === 'quote' ? 'QUOTE CAST' : 'CAST'}
+          </span>
+        ))}
+      </div>
       <div className="dialogue-character">
         <Portrait
           identity={`${cast.network}:${cast.fid}`}

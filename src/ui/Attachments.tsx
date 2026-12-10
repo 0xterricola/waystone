@@ -91,7 +91,7 @@ function UrlAttachment({ value }: { value: string }) {
 export function QuotedCast({
   network,
   reference,
-  label = 'QUOTED POST'
+  label = 'QUOTED CAST'
 }: {
   network: Cast['network'];
   reference: CastId;
