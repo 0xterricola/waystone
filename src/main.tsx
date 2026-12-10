@@ -157,7 +157,7 @@ function Reader({
   return (
     <>
       <div className="hud">
-        <span>{cartridge === 'live' ? 'LIVE FEED' : cartridge.name}</span>
+        <span>{cartridge === 'live' ? 'LIVE WORLD' : cartridge.name}</span>
         <span>{history.loading
           ? 'LOADING HISTORY'
           : feed.status.toUpperCase()}</span>
@@ -250,12 +250,6 @@ function App() {
 
   const connected = useGamepad(handleGamepad, !active);
 
-  useEffect(() => {
-    if (connected && started && !active) {
-      document.querySelector('.cartridge.is-selected')
-        ?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [selection, connected, active, started]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -368,41 +362,110 @@ function App() {
             >Back</button>
           </div>
 
-          <button
-            className={
-              'cartridge' + (selection === 0 ? ' is-selected' : '')
-            }
-            onFocus={() => setSelection(0)}
-            onClick={() => {
-              setSelection(0);
-              setActive('live');
-            }}
-          >
-            <strong>◈ Live Feed</strong>
-            <small>Explore the social web</small>
-          </button>
+          <div className="atlas-position">
+            <span>THE ATLAS</span>
+            <span>{selection + 1} / {library.length + 1}</span>
+          </div>
 
-          {library.map((c, i) => (
-            <div className="slot" key={i}>
-              <button
-                className={
-                  'cartridge' +
-                  (selection === i + 1 ? ' is-selected' : '')
-                }
-                onFocus={() => setSelection(i + 1)}
-                onClick={() => {
-                  setSelection(i + 1);
-                  setActive(c);
-                }}
+          <div className="atlas-carousel">
+            <button
+              className="atlas-arrow"
+              aria-label="Previous cartridge"
+              disabled={selection === 0}
+              onClick={() =>
+                setSelection(i => Math.max(0, i - 1))
+              }
+            >‹</button>
+
+            <button
+              className="atlas-cartridge"
+              onClick={() => setActive(
+                selection === 0
+                  ? 'live'
+                  : library[selection - 1] ?? null
+              )}
+            >
+              <svg
+                className="cartridge-art"
+                viewBox="0 0 160 120"
+                aria-hidden="true"
               >
-                <strong>▣ {c.name}</strong>
-                <small>{c.accounts.length} accounts</small>
-              </button>
-              <button onClick={() => exportCartridge(c)}>
-                Export
-              </button>
-            </div>
-          ))}
+                <path
+                  d="M12 4H148V116H12Z"
+                  fill="#283d34"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                />
+                <rect
+                  x="24" y="16" width="112" height="70"
+                  fill="#101814"
+                />
+                <text
+                  x="80" y="63"
+                  fontSize="36"
+                  textAnchor="middle"
+                  fill="currentColor"
+                >{selection === 0 ? '◈' : '▣'}</text>
+                {Array.from({ length: 9 }, (_, i) => (
+                  <rect
+                    key={i}
+                    x={28 + i * 12}
+                    y="98"
+                    width="8"
+                    height="18"
+                    fill="#ad9c6c"
+                  />
+                ))}
+              </svg>
+
+              <strong>
+                {selection === 0
+                  ? 'Live World'
+                  : library[selection - 1]?.name}
+              </strong>
+
+              <small>
+                {selection === 0
+                  ? 'Explore the social web'
+                  : `${library[selection - 1]?.accounts.length ?? 0} accounts`}
+              </small>
+
+              <span className="atlas-enter">Enter world</span>
+            </button>
+
+            <button
+              className="atlas-arrow"
+              aria-label="Next cartridge"
+              disabled={selection >= library.length}
+              onClick={() =>
+                setSelection(i =>
+                  Math.min(library.length, i + 1)
+                )
+              }
+            >›</button>
+          </div>
+
+          <div className="atlas-dots">
+            {Array.from({ length: library.length + 1 }, (_, i) => (
+              <button
+                key={i}
+                className={
+                  'atlas-dot' + (selection === i ? ' selected' : '')
+                }
+                aria-label={`Select cartridge ${i + 1}`}
+                aria-current={selection === i ? 'true' : undefined}
+                onClick={() => setSelection(i)}
+              />
+            ))}
+          </div>
+
+          {selection > 0 && library[selection - 1] && (
+            <button
+              onClick={() => exportCartridge(library[selection - 1])}
+            >
+              Export cartridge
+            </button>
+          )}
 
           <textarea
             value={input}
@@ -422,7 +485,7 @@ function App() {
         <div className="gamepad-hints">
           {active
             ? 'D-PAD / L1 / R1 Navigate · ○ Return'
-            : 'D-PAD Navigate · ✕ Select · ○ Back'}
+            : 'D-PAD Navigate · ✕ Enter world · ○ Back'}
         </div>
       )}
 

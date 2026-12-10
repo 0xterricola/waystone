@@ -194,3 +194,71 @@ footer {
   align-items: center;
   justify-content: space-between;
 }
+
+/* Atlas carousel */
+.atlas-position {
+  display: flex;
+  justify-content: space-between;
+  color: #929f98;
+  font: 12px monospace;
+}
+
+.atlas-carousel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.atlas-cartridge {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  padding: 32px 16px;
+  min-height: 320px;
+  border-color: #63786b;
+  background: #19251f;
+  color: #a4d8bb;
+}
+
+.atlas-cartridge strong {
+  font-size: clamp(20px, 4vw, 28px);
+  color: #dce7cf;
+  overflow-wrap: anywhere;
+}
+
+.cartridge-art {
+  width: min(160px, 100%);
+}
+
+.atlas-enter {
+  margin-top: 8px;
+  padding: 10px 20px;
+  border: 1px solid #63786b;
+}
+
+.atlas-arrow {
+  padding: 10px;
+  font-size: 28px;
+}
+
+.atlas-dots {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+.atlas-dot {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border-radius: 50%;
+  background: #41494a;
+  border: 1px solid transparent;
+}
+
+.atlas-dot.selected {
+  background: #a4d8bb;
+}
