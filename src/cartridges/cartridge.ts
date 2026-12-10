@@ -329,6 +329,42 @@ const STARTER_CARTRIDGES: unknown[] = [
  * Bundled Exchange catalog.
  * Browsing does not contact external publishers.
  */
+export function installCatalogCartridge(
+  library: Cartridge[],
+  candidate: Cartridge,
+  persist: (items: Cartridge[]) => void = saveLibrary
+): {
+  library: Cartridge[];
+  cartridge: Cartridge;
+  selection: number;
+  alreadyInstalled: boolean;
+} {
+  const cartridge = parseCartridge(candidate);
+  const duplicate = findDuplicateCartridge(
+    library, cartridge
+  );
+
+  if (duplicate) {
+    return {
+      library,
+      cartridge: duplicate,
+      selection: library.indexOf(duplicate) + 1,
+      alreadyInstalled: true
+    };
+  }
+
+  const next = [...library, cartridge];
+
+  persist(next);
+
+  return {
+    library: next,
+    cartridge,
+    selection: next.length,
+    alreadyInstalled: false
+  };
+}
+
 export function getExchangeCatalog(): Cartridge[] {
   return STARTER_CARTRIDGES.map(value =>
     parseCartridge(

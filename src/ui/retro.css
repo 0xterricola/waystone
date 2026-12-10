@@ -1283,3 +1283,34 @@ html[data-theme="waystone.leonida"] .cast-kind {
 .image-consent:focus-visible {
   border-color: var(--ws-focus);
 }
+
+
+/* Cartridge Exchange */
+
+.exchange-cartridge {
+  width: 100%;
+  min-width: 0;
+}
+
+.exchange-status {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--ws-primary);
+}
+
+.exchange-note {
+  display: block;
+  text-align: center;
+  color: var(--ws-text-muted);
+  line-height: 1.5;
+}
+
+html[data-theme="waystone.leonida"] .exchange-cartridge {
+  gap: 10px;
+  padding: 16px 10px;
+  min-height: 0;
+}
+
+html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
+  gap: 6px;
+}

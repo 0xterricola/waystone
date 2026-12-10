@@ -1,3 +1,8 @@
+import { CartridgeExchange } from './ui/CartridgeExchange';
+import {
+  getExchangeCatalog,
+  installCatalogCartridge
+} from './cartridges/cartridge';
 import { useImageMode, setImageMode } from './ui/imagePrivacy';
 import { classifyCast } from './protocol/castKind';
 import { cartridgeCurator } from './cartridges/cartridge';
@@ -1107,12 +1112,66 @@ function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState(0);
+  const [exchange, setExchange] = useState(false);
+  const [exchangeIndex, setExchangeIndex] = useState(0);
+  const [catalog] = useState(getExchangeCatalog);
+
+  const exchangeSelected = selection === library.length + 1;
+  const offeredCartridge = catalog[exchangeIndex];
+
+  const installedCartridge = offeredCartridge
+    ? findDuplicateCartridge(library, offeredCartridge)
+    : undefined;
   const [inventory, setInventory] = useState(false);
   const [inventorySelection, setInventorySelection] = useState(0);
   const [inventoryMode, setInventoryMode] =
     useState<'menu' | 'import' | 'remove' | 'details'>('menu');
 
   const selectedCartridge = library[selection - 1];
+
+  function openExchange() {
+    setExchangeIndex(0);
+    setError('');
+    setExchange(true);
+  }
+
+  function closeExchange() {
+    setError('');
+    setExchange(false);
+  }
+
+  function enterAtlasSelection() {
+    if (exchangeSelected) {
+      openExchange();
+      return;
+    }
+
+    setActive(
+      selection === 0
+        ? 'live'
+        : library[selection - 1] ?? null
+    );
+  }
+
+  function installExchangeCartridge() {
+    if (!offeredCartridge || busy) return;
+
+    try {
+      const result = installCatalogCartridge(
+        library, offeredCartridge
+      );
+
+      setLibrary(result.library);
+      setSelection(result.selection);
+      closeExchange();
+
+      if (result.alreadyInstalled) {
+        setActive(result.cartridge);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   function openInventory() {
     setInventorySelection(0);
@@ -1242,6 +1301,7 @@ function App() {
       openAppearance();
     } else if (i === 3 || i === 4) {
       setActive(null);
+      setExchange(false);
       setInventory(false);
       setInventoryMode('menu');
       setPaused(false);
@@ -1357,6 +1417,21 @@ function App() {
 
     if (busy) return;
 
+    if (exchange) {
+      if (action === 'back' || action === 'inventory') {
+        closeExchange();
+      } else if (action === 'next') {
+        setExchangeIndex(i =>
+          Math.min(catalog.length - 1, i + 1)
+        );
+      } else if (action === 'previous') {
+        setExchangeIndex(i => Math.max(0, i - 1));
+      } else if (action === 'select') {
+        installExchangeCartridge();
+      }
+      return;
+    }
+
     if (inventory) {
       if (action === 'back' || action === 'inventory') {
         inventoryBack();
@@ -1401,15 +1476,11 @@ function App() {
     }
 
     if (action === 'next') {
-      setSelection(i => Math.min(library.length, i + 1));
+      setSelection(i => Math.min(library.length + 1, i + 1));
     } else if (action === 'previous') {
       setSelection(i => Math.max(0, i - 1));
     } else if (action === 'select') {
-      setActive(
-        selection === 0
-          ? 'live'
-          : library[selection - 1] ?? null
-      );
+      enterAtlasSelection();
     }
   }
 
@@ -1524,6 +1595,28 @@ function App() {
         return;
       }
 
+      if (exchange && !busy) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          closeExchange();
+        } else if (event.key.startsWith('Arrow')) {
+          event.preventDefault();
+          handleGamepad(
+            event.key === 'ArrowRight' ||
+            event.key === 'ArrowDown'
+              ? 'next' : 'previous'
+          );
+        } else if (
+          event.key === 'Enter' &&
+          !(target instanceof HTMLButtonElement) &&
+          !(target instanceof HTMLAnchorElement)
+        ) {
+          event.preventDefault();
+          installExchangeCartridge();
+        }
+        return;
+      }
+
       if (!started && event.key === 'Enter') {
         event.preventDefault();
         setStarted(true);
@@ -1581,6 +1674,7 @@ function App() {
   }, [
     started, active, busy, inventory, inventoryMode,
     inventorySelection, selection, library, input,
+    exchange, exchangeIndex, catalog,
     paused, pauseSelection, appearance, themeSelection,
     controlsOpen,
     audioOpen, audioSelection,
@@ -1674,6 +1768,23 @@ function App() {
           onEject={() => setActive(null)}
           controller={controller}
           paused={paused}
+        />
+      ) : exchange ? (
+        <CartridgeExchange
+          catalog={catalog}
+          index={exchangeIndex}
+          installed={!!installedCartridge}
+          onPrevious={() =>
+            setExchangeIndex(i => Math.max(0, i - 1))
+          }
+          onNext={() =>
+            setExchangeIndex(i =>
+              Math.min(catalog.length - 1, i + 1)
+            )
+          }
+          onInstall={installExchangeCartridge}
+          onReturn={closeExchange}
+          error={error}
         />
       ) : inventory ? (
         <section className="library inventory">
@@ -1833,7 +1944,7 @@ function App() {
 
           <div className="atlas-position">
             <span>THE ATLAS</span>
-            <span>{selection + 1} / {library.length + 1}</span>
+            <span>{selection + 1} / {library.length + 2}</span>
           </div>
 
           <div className="atlas-carousel">
@@ -1848,14 +1959,12 @@ function App() {
 
             <button
               className="atlas-cartridge"
-              onClick={() => setActive(
-                selection === 0
-                  ? 'live'
-                  : library[selection - 1] ?? null
-              )}
+              onClick={enterAtlasSelection}
             >
               <CartridgeArt
-                identity={selection === 0
+                identity={exchangeSelected
+                  ? 'waystone:exchange'
+                  : selection === 0
                   ? 'waystone:live'
                   : JSON.stringify([
                       library[selection - 1]?.name,
@@ -1866,13 +1975,17 @@ function App() {
               />
 
               <strong>
-                {selection === 0
+                {exchangeSelected
+                  ? 'Cartridge Exchange'
+                  : selection === 0
                   ? 'Live World'
                   : library[selection - 1]?.name}
               </strong>
 
               <small>
-                {selection === 0
+                {exchangeSelected
+                  ? 'Discover community worlds'
+                  : selection === 0
                   ? 'Explore the social web'
                   : `${library[selection - 1]?.accounts.length ?? 0} accounts`}
               </small>
@@ -1899,29 +2012,33 @@ function App() {
                 </div>
               )}
 
-              <span className="atlas-enter">Enter world</span>
+              <span className="atlas-enter">
+                {exchangeSelected ? 'Browse cartridges' : 'Enter world'}
+              </span>
             </button>
 
             <button
               className="atlas-arrow"
               aria-label="Next cartridge"
-              disabled={selection >= library.length}
+              disabled={selection >= library.length + 1}
               onClick={() =>
                 setSelection(i =>
-                  Math.min(library.length, i + 1)
+                  Math.min(library.length + 1, i + 1)
                 )
               }
             >›</button>
           </div>
 
           <div className="atlas-dots">
-            {Array.from({ length: library.length + 1 }, (_, i) => (
+            {Array.from({ length: library.length + 2 }, (_, i) => (
               <button
                 key={i}
                 className={
                   'atlas-dot' + (selection === i ? ' selected' : '')
                 }
-                aria-label={`Select cartridge ${i + 1}`}
+                aria-label={i === library.length + 1
+                  ? 'Select Cartridge Exchange'
+                  : `Select cartridge ${i + 1}`}
                 aria-current={selection === i ? 'true' : undefined}
                 onClick={() => setSelection(i)}
               />
@@ -1947,7 +2064,9 @@ function App() {
                 : inventoryMode === 'import'
                   ? '✕ Import · ○ Back'
                   : 'D-PAD Navigate · ✕ Select · ○ Back'
-              : 'D-PAD Navigate · ✕ Enter · △ Inventory · ○ Back'}
+              : exchange
+                ? 'D-PAD Browse · ✕ Select · ○ Back'
+                : 'D-PAD Navigate · ✕ Enter · △ Inventory · ○ Back'}
         </div>
       )}
 
@@ -1957,7 +2076,9 @@ function App() {
             ? 'Arrow keys · Enter Interact · Home Latest · Esc Return'
             : inventory
               ? 'Arrow keys · Enter Select · Esc Back'
-              : 'Arrow keys · Enter World · I Inventory · Esc Back'}
+              : exchange
+                ? 'Arrow keys · Enter Select · Esc Back'
+                : 'Arrow keys · Enter World · I Inventory · Esc Back'}
           {' · M Menu'}
         </div>
       )}

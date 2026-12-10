@@ -23,6 +23,7 @@ const {
   importCartridge,
   importCartridgeFile,
   getExchangeCatalog,
+  installCatalogCartridge,
   loadLibrary,
   saveLibrary
 } = await import(
@@ -454,4 +455,88 @@ test('Exchange detects already-installed cartridges', () => {
   }
 
   assert.ok(!findDuplicateCartridge([], catalog[0]));
+});
+
+
+test('Exchange installs a cartridge and selects its Atlas position', () => {
+  const catalog = getExchangeCatalog();
+  const original = [catalog[0]];
+  let persisted;
+
+  const result = installCatalogCartridge(
+    original,
+    catalog[1],
+    items => { persisted = items; }
+  );
+
+  assert.equal(original.length, 1);
+  assert.equal(result.library.length, 2);
+  assert.equal(result.selection, 2);
+  assert.equal(result.alreadyInstalled, false);
+  assert.deepEqual(result.library, persisted);
+  assert.deepEqual(result.cartridge, catalog[1]);
+});
+
+test('Exchange duplicate installation does not write storage', () => {
+  const catalog = getExchangeCatalog();
+
+  const result = installCatalogCartridge(
+    catalog,
+    catalog[0],
+    () => { throw new Error('Unexpected storage write'); }
+  );
+
+  assert.equal(result.alreadyInstalled, true);
+  assert.equal(result.selection, 1);
+  assert.equal(result.library, catalog);
+  assert.equal(result.cartridge, catalog[0]);
+});
+
+test('Exchange can reinstall an explicitly removed cartridge', () => {
+  const catalog = getExchangeCatalog();
+
+  const result = installCatalogCartridge(
+    [],
+    catalog[0],
+    () => {}
+  );
+
+  assert.equal(result.selection, 1);
+  assert.equal(result.library.length, 1);
+  assert.equal(result.alreadyInstalled, false);
+});
+
+test('Exchange storage failure leaves original library unchanged', () => {
+  const catalog = getExchangeCatalog();
+  const original = [catalog[0]];
+
+  assert.throws(() =>
+    installCatalogCartridge(
+      original,
+      catalog[1],
+      () => { throw new Error('Storage unavailable'); }
+    ),
+    /Storage unavailable/
+  );
+
+  assert.deepEqual(original, [catalog[0]]);
+});
+
+test('Exchange rejects invalid cartridges before persistence', () => {
+  const candidate = {
+    ...getExchangeCatalog()[0],
+    accounts: []
+  };
+
+  let writes = 0;
+
+  assert.throws(() =>
+    installCatalogCartridge(
+      [],
+      candidate,
+      () => { writes++; }
+    )
+  );
+
+  assert.equal(writes, 0);
 });
