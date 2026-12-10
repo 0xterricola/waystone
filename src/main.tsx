@@ -996,6 +996,28 @@ function App() {
                   : `${library[selection - 1]?.accounts.length ?? 0} accounts`}
               </small>
 
+              {selection > 0 && selectedCartridge && (
+                <div className="cartridge-metadata">
+                  {selectedCartridge.emoji && (
+                    <span className="cartridge-emblem">
+                      {selectedCartridge.emoji}
+                    </span>
+                  )}
+
+                  {selectedCartridge.author && (
+                    <small>
+                      By {selectedCartridge.author}
+                    </small>
+                  )}
+
+                  {selectedCartridge.description && (
+                    <span className="cartridge-description">
+                      {selectedCartridge.description}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <span className="atlas-enter">Enter world</span>
             </button>
 

@@ -7,11 +7,41 @@ export interface Cartridge {
   network: Source;
   accounts: number[];
   hideReplies?: boolean;
+  description?: string;
+  author?: string;
+  emoji?: string;
+  homepage?: string;
   [key: string]: unknown;
 }
 
 const MAX_IMPORT_BYTES = 256 * 1024;
 const IMPORT_TIMEOUT_MS = 15000;
+
+function optionalText(
+  value: unknown,
+  maxLength: number
+): boolean {
+  return value === undefined || (
+    typeof value === 'string' &&
+    value.length <= maxLength
+  );
+}
+
+function optionalHomepage(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'string' || value.length > 2048) {
+    return false;
+  }
+
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' &&
+      !url.username &&
+      !url.password;
+  } catch {
+    return false;
+  }
+}
 
 export function parseCartridge(value: unknown): Cartridge {
   if (
@@ -45,10 +75,30 @@ export function parseCartridge(value: unknown): Cartridge {
     throw new Error('Unsupported or invalid cartridge');
   }
 
-  return {
+  const cartridge = {
     ...c,
     accounts: [...new Set(c.accounts)]
   };
+
+  // Optional presentation metadata must not invalidate
+  // an otherwise compatible caster-list.
+  if (!optionalText(c.description, 500)) {
+    delete cartridge.description;
+  }
+
+  if (!optionalText(c.author, 100)) {
+    delete cartridge.author;
+  }
+
+  if (!optionalText(c.emoji, 32)) {
+    delete cartridge.emoji;
+  }
+
+  if (!optionalHomepage(c.homepage)) {
+    delete cartridge.homepage;
+  }
+
+  return cartridge;
 }
 
 function parseImportText(text: string): Cartridge {
