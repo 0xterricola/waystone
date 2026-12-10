@@ -31,6 +31,10 @@ import './styles.css';
 import { TitleLandscape } from './ui/TitleLandscape';
 import { CartridgeArt } from './ui/CartridgeArt';
 import { Portrait } from './ui/Portrait';
+import {
+  audioEnabled, setAudioEnabled,
+  unlockAudio, playSound
+} from './ui/audio';
 import './ui/retro.css';
 
 type InputAction = 'next' | 'previous' | 'eject' | 'latest';
@@ -270,6 +274,20 @@ function Reader({
 }
 
 function App() {
+  const [soundEnabled, setSoundEnabled] =
+    useState(audioEnabled);
+
+  useEffect(() => {
+    const unlock = () => { void unlockAudio(); };
+
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [pauseSelection, setPauseSelection] = useState(0);
@@ -490,6 +508,17 @@ function App() {
   }
 
   function selectPauseAction(i: number) {
+    if (i === 5) {
+      const next = !audioEnabled();
+      setAudioEnabled(next);
+      setSoundEnabled(next);
+
+      if (next) {
+        void unlockAudio().then(() => playSound('select'));
+      }
+      return;
+    }
+
     if (i === 0) {
       setPaused(false);
     } else if (i === 1) {
@@ -506,6 +535,24 @@ function App() {
   }
 
   function handleGamepad(action: GamepadAction) {
+    if (
+      action === 'next' ||
+      action === 'previous'
+    ) {
+      playSound('navigate');
+    } else if (action === 'back') {
+      playSound('back');
+    } else if (action === 'start') {
+      playSound('pause');
+    } else if (
+      action === 'select' &&
+      started && !paused && !active && !inventory && !busy
+    ) {
+      playSound('enter');
+    } else {
+      playSound('select');
+    }
+
     if (!started) {
       if (action === 'select' || action === 'start') {
         setStarted(true);
@@ -536,7 +583,7 @@ function App() {
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(4, i + 1));
+        setPauseSelection(i => Math.min(5, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -1091,7 +1138,8 @@ function App() {
             fullscreen ? 'Exit fullscreen' : 'Enter fullscreen',
             'Appearance',
             'Return to Atlas',
-            'Return to title'
+            'Return to title',
+            soundEnabled ? 'Sound: On' : 'Sound: Off'
           ].map((label, i) => (
             <button
               key={i}
