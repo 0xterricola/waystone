@@ -10,11 +10,21 @@ export interface Cartridge {
   [key: string]: unknown;
 }
 
+const MAX_IMPORT_BYTES = 256 * 1024;
+const IMPORT_TIMEOUT_MS = 15000;
+
 export function parseCartridge(value: unknown): Cartridge {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value)
+  ) {
+    throw new Error('Cartridge must be a JSON object');
+  }
+
   const c = value as Cartridge;
 
   if (
-    !c ||
     c.format !== 'caster-list' ||
     c.version !== 1 ||
     typeof c.name !== 'string' ||
@@ -26,12 +36,74 @@ export function parseCartridge(value: unknown): Cartridge {
     c.accounts.length > 1000 ||
     !c.accounts.every(
       n => Number.isSafeInteger(n) && n > 0
+    ) ||
+    (
+      c.hideReplies !== undefined &&
+      typeof c.hideReplies !== 'boolean'
     )
   ) {
     throw new Error('Unsupported or invalid cartridge');
   }
 
-  return c;
+  return {
+    ...c,
+    accounts: [...new Set(c.accounts)]
+  };
+}
+
+function parseImportText(text: string): Cartridge {
+  if (new TextEncoder().encode(text).byteLength > MAX_IMPORT_BYTES) {
+    throw new Error('Cartridge exceeds 256 KiB');
+  }
+
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid cartridge JSON');
+  }
+
+  return parseCartridge(value);
+}
+
+async function readBounded(response: Response): Promise<string> {
+  const length = response.headers.get('content-length');
+
+  if (length && Number(length) > MAX_IMPORT_BYTES) {
+    await response.body?.cancel();
+    throw new Error('Cartridge exceeds 256 KiB');
+  }
+
+  if (!response.body) {
+    throw new Error('Empty cartridge response');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+
+  let bytes = 0;
+  let text = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      bytes += value.byteLength;
+
+      if (bytes > MAX_IMPORT_BYTES) {
+        throw new Error('Cartridge exceeds 256 KiB');
+      }
+
+      text += decoder.decode(value, { stream: true });
+    }
+
+    return text + decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
 }
 
 const KEY = 'waystone:cartridges:v1';
@@ -51,35 +123,87 @@ export function saveLibrary(items: Cartridge[]) {
   localStorage.setItem(KEY, JSON.stringify(items));
 }
 
-export async function importCartridge(input: string) {
-  const text = input.trim();
-
-  if (text.startsWith('{')) {
-    return parseCartridge(JSON.parse(text));
+export async function importCartridge(
+  input: string
+): Promise<Cartridge> {
+  if (new TextEncoder().encode(input).byteLength > MAX_IMPORT_BYTES) {
+    throw new Error('Cartridge exceeds 256 KiB');
   }
 
-  const url = new URL(text);
+  const text = input.trim();
+
+  if (!text) {
+    throw new Error('Enter cartridge JSON or an HTTPS URL');
+  }
+
+  if (text.startsWith('{') || text.startsWith('[')) {
+    return parseImportText(text);
+  }
+
+  let url: URL;
+
+  try {
+    url = new URL(text);
+  } catch {
+    throw new Error('Invalid cartridge JSON or URL');
+  }
+
   if (url.protocol !== 'https:') {
     throw new Error('HTTPS required');
   }
 
+  if (url.username || url.password) {
+    throw new Error('URL credentials are not supported');
+  }
+
+  const pathname = url.pathname.endsWith('/')
+    ? url.pathname.slice(0, -1)
+    : url.pathname;
+
+  const parts = pathname.split('/');
+
   if (
     url.hostname === 'tabbycats.party' &&
-    /^\/f\/[A-Za-z0-9]{8}\/?$/.test(url.pathname)
+    parts.length === 3 &&
+    parts[1] === 'f' &&
+    /^[A-Za-z0-9]{8}$/.test(parts[2])
   ) {
-    url.pathname = url.pathname.replace(/\/$/, '') + '.json';
+    url.pathname = pathname + '.json';
   }
 
-  const response = await fetch(url, {
-    credentials: 'omit',
-    referrerPolicy: 'no-referrer'
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    IMPORT_TIMEOUT_MS
+  );
 
-  if (!response.ok) {
-    throw new Error(`Import failed: ${response.status}`);
+  try {
+    const response = await fetch(url, {
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Import failed: ${response.status}`);
+    }
+
+    if (new URL(response.url).protocol !== 'https:') {
+      await response.body?.cancel();
+      throw new Error('HTTPS required');
+    }
+
+    return parseImportText(await readBounded(response));
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error('Cartridge import timed out');
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timer);
   }
-
-  return parseCartridge(await response.json());
 }
 
 export function exportCartridge(cartridge: Cartridge) {
