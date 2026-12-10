@@ -26,7 +26,10 @@ function moduleUrl(path, dependencies = {}) {
 }
 
 const paletteUrl = moduleUrl('../src/audio/palettes.ts');
-const musicUrl = moduleUrl('../src/audio/music.ts');
+const driftUrl = moduleUrl('../src/audio/drift.ts');
+const musicUrl = moduleUrl('../src/audio/music.ts', {
+  './drift': driftUrl
+});
 
 const {
   AUDIO_PALETTES,
@@ -45,10 +48,10 @@ const audioUrl = moduleUrl('../src/ui/audio.ts', {
   '../audio/music': musicUrl
 });
 
-test('seven unique audio palettes', () => {
-  assert.equal(AUDIO_PALETTES.length, 7);
+test('eight unique audio palettes', () => {
+  assert.equal(AUDIO_PALETTES.length, 8);
   assert.equal(
-    new Set(AUDIO_PALETTES.map(p => p.id)).size, 7
+    new Set(AUDIO_PALETTES.map(p => p.id)).size, 8
   );
 });
 

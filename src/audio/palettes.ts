@@ -192,6 +192,26 @@ export const AUDIO_PALETTES: readonly AudioPalette[] = [
       enter: [311.13, 466.16, 622.25, 932.33],
       pause: [415.30, 622.25]
     }
+  ),
+
+  palette(
+    'midnight-drift',
+    'Midnight Drift',
+    'Underground racing beats and metallic synth tones.',
+    {
+      waveform: 'triangle',
+      spacing: 0.045,
+      duration: 0.09,
+      attack: 0.003,
+      gain: 0.035
+    },
+    {
+      navigate: [740],
+      select: [740, 988],
+      back: [740, 370],
+      enter: [370, 554, 740, 988],
+      pause: [440, 370]
+    }
   )
 ];
 

@@ -1,3 +1,5 @@
+import { scheduleDrift } from './drift';
+
 interface Composition {
   bpm: number;
   waveform: OscillatorType;
@@ -94,8 +96,9 @@ export class MusicEngine {
     const composition =
       compositions[palette] ?? compositions.waystone;
 
-    const beat = 60 / composition.bpm;
-    const interval = beat / 2;
+    const drift = palette === 'midnight-drift';
+    const beat = 60 / (drift ? 138 : composition.bpm);
+    const interval = beat / (drift ? 4 : 2);
 
     const bus = context.createGain();
     bus.gain.value = volume;
@@ -115,6 +118,17 @@ export class MusicEngine {
       }
 
       while (this.nextTime < now + 0.2) {
+        if (drift) {
+          scheduleDrift(
+            context, bus, this.step,
+            this.nextTime, interval
+          );
+
+          this.step++;
+          this.nextTime += interval;
+          continue;
+        }
+
         const position =
           this.step % composition.melody.length;
 
