@@ -262,3 +262,37 @@ footer {
 .atlas-dot.selected {
   background: #a4d8bb;
 }
+
+/* Cartridge inventory */
+.inventory-world {
+  color: #929f98;
+  font: 13px monospace;
+}
+
+.inventory-menu,
+.inventory-confirm {
+  display: grid;
+  gap: 12px;
+}
+
+.inventory-item {
+  text-align: left;
+  padding: 20px;
+}
+
+.inventory-item.selected {
+  color: #a4d8bb;
+  border-color: #a4d8bb;
+  background: #24342d;
+}
+
+.inventory-open {
+  justify-self: center;
+  min-width: 180px;
+  color: #a4d8bb;
+}
+
+.inventory-confirm {
+  border: 1px solid #81739f;
+  padding: 20px;
+}

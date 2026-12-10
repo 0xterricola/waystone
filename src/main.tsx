@@ -206,6 +206,59 @@ function App() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState(0);
+  const [inventory, setInventory] = useState(false);
+  const [inventorySelection, setInventorySelection] = useState(0);
+  const [inventoryMode, setInventoryMode] =
+    useState<'menu' | 'import' | 'remove'>('menu');
+
+  const selectedCartridge = library[selection - 1];
+
+  function openInventory() {
+    setInventorySelection(0);
+    setInventoryMode('menu');
+    setError('');
+    setInventory(true);
+  }
+
+  function inventoryBack() {
+    if (busy) return;
+    setError('');
+
+    if (inventoryMode !== 'menu') {
+      setInventoryMode('menu');
+    } else {
+      setInventory(false);
+    }
+  }
+
+  function removeCartridge() {
+    if (!selectedCartridge || busy) return;
+
+    try {
+      const next = library.filter((_, i) => i !== selection - 1);
+      saveLibrary(next);
+      setLibrary(next);
+      setSelection(Math.min(selection, next.length));
+      setInventorySelection(0);
+      setInventoryMode('menu');
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  function selectInventoryAction(i: number) {
+    if (busy) return;
+    setError('');
+
+    if (i === 0) {
+      setInventoryMode('import');
+    } else if (i === 1 && selectedCartridge) {
+      exportCartridge(selectedCartridge);
+    } else if (i === 2 && selectedCartridge) {
+      setInventoryMode('remove');
+    }
+  }
   const controller = useRef<
     ((action: InputAction) => void) | null
   >(null);
@@ -230,6 +283,39 @@ function App() {
 
     if (busy) return;
 
+    if (inventory) {
+      if (action === 'back' || action === 'inventory') {
+        inventoryBack();
+        return;
+      }
+
+      if (inventoryMode === 'import') {
+        if (action === 'select' && input.trim()) void add();
+        return;
+      }
+
+      if (inventoryMode === 'remove') {
+        if (action === 'select') removeCartridge();
+        return;
+      }
+
+      const max = selectedCartridge ? 2 : 0;
+
+      if (action === 'next') {
+        setInventorySelection(i => Math.min(max, i + 1));
+      } else if (action === 'previous') {
+        setInventorySelection(i => Math.max(0, i - 1));
+      } else if (action === 'select') {
+        selectInventoryAction(inventorySelection);
+      }
+      return;
+    }
+
+    if (action === 'inventory') {
+      openInventory();
+      return;
+    }
+
     if (action === 'back') {
       setStarted(false);
       return;
@@ -248,7 +334,7 @@ function App() {
     }
   }
 
-  const connected = useGamepad(handleGamepad, !active);
+  const connected = useGamepad(handleGamepad, !active && !inventory);
 
 
   useEffect(() => {
@@ -271,13 +357,39 @@ function App() {
         started && !active && !busy && event.key === 'Escape'
       ) {
         event.preventDefault();
-        setStarted(false);
+        if (inventory) inventoryBack();
+        else setStarted(false);
+      } else if (
+        started && !active && !busy &&
+        event.key.toLowerCase() === 'i'
+      ) {
+        event.preventDefault();
+        if (inventory) inventoryBack();
+        else openInventory();
+      } else if (
+        inventory && inventoryMode === 'menu' &&
+        !busy && event.key.startsWith('Arrow')
+      ) {
+        event.preventDefault();
+        handleGamepad(
+          event.key === 'ArrowDown' || event.key === 'ArrowRight'
+            ? 'next' : 'previous'
+        );
+      } else if (
+        inventory && !busy && event.key === 'Enter' &&
+        !(target instanceof HTMLButtonElement)
+      ) {
+        event.preventDefault();
+        handleGamepad('select');
       }
     }
 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [started, active, busy]);
+  }, [
+    started, active, busy, inventory, inventoryMode,
+    inventorySelection, selection, library, input
+  ]);
 
   async function add() {
     setBusy(true);
@@ -289,6 +401,9 @@ function App() {
 
       saveLibrary(next);
       setLibrary(next);
+      setSelection(next.length);
+      setInventorySelection(0);
+      setInventoryMode('menu');
       setInput('');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -352,6 +467,73 @@ function App() {
           onEject={() => setActive(null)}
           controller={controller}
         />
+      ) : inventory ? (
+        <section className="library inventory">
+          <div className="atlas-heading">
+            <h2>INVENTORY</h2>
+            <button disabled={busy} onClick={inventoryBack}>
+              Back
+            </button>
+          </div>
+
+          <p className="inventory-world">
+            Selected world: {selectedCartridge?.name ?? 'Live World'}
+          </p>
+
+          {inventoryMode === 'menu' && (
+            <div className="inventory-menu">
+              {['Import cartridge', 'Export cartridge',
+                'Remove cartridge'].map((name, i) => (
+                <button
+                  key={name}
+                  disabled={i > 0 && !selectedCartridge}
+                  className={
+                    'inventory-item' +
+                    (inventorySelection === i ? ' selected' : '')
+                  }
+                  onFocus={() => setInventorySelection(i)}
+                  onClick={() => selectInventoryAction(i)}
+                >
+                  {inventorySelection === i ? '▸ ' : '　'}
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {inventoryMode === 'import' && (
+            <>
+              <h2>IMPORT CARTRIDGE</h2>
+              <textarea
+                value={input}
+                disabled={busy}
+                onChange={e => setInput(e.target.value)}
+                placeholder="Paste a cartridge link or JSON"
+              />
+              <button disabled={busy || !input.trim()} onClick={add}>
+                {busy ? 'Importing…' : 'Import cartridge'}
+              </button>
+            </>
+          )}
+
+          {inventoryMode === 'remove' && (
+            <div className="inventory-confirm">
+              <h2>REMOVE CARTRIDGE?</h2>
+              <p>
+                Remove {selectedCartridge?.name} from your library?
+              </p>
+              <small>
+                This only removes the local cartridge.
+              </small>
+              <button onClick={removeCartridge}>
+                Confirm removal
+              </button>
+              <button onClick={inventoryBack}>Cancel</button>
+            </div>
+          )}
+
+          {error && <p role="alert">{error}</p>}
+        </section>
       ) : (
         <section className="library">
           <div className="atlas-heading">
@@ -459,25 +641,12 @@ function App() {
             ))}
           </div>
 
-          {selection > 0 && library[selection - 1] && (
-            <button
-              onClick={() => exportCartridge(library[selection - 1])}
-            >
-              Export cartridge
-            </button>
-          )}
-
-          <textarea
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            placeholder="Paste a cartridge link or JSON"
-          />
-
-          <button disabled={busy || !input.trim()} onClick={add}>
-            {busy ? 'Importing…' : '+ Import cartridge'}
+          <button
+            className="inventory-open"
+            onClick={openInventory}
+          >
+            △ Inventory
           </button>
-
-          {error && <p role="alert">{error}</p>}
         </section>
       )}
 
@@ -485,7 +654,13 @@ function App() {
         <div className="gamepad-hints">
           {active
             ? 'D-PAD / L1 / R1 Navigate · ○ Return'
-            : 'D-PAD Navigate · ✕ Enter world · ○ Back'}
+            : inventory
+              ? inventoryMode === 'remove'
+                ? '✕ Confirm · ○ Cancel'
+                : inventoryMode === 'import'
+                  ? '✕ Import · ○ Back'
+                  : 'D-PAD Navigate · ✕ Select · ○ Back'
+              : 'D-PAD Navigate · ✕ Enter · △ Inventory · ○ Back'}
         </div>
       )}
 
