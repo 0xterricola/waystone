@@ -186,7 +186,17 @@ function Reader({
   const [repliesError, setRepliesError] = useState(false);
 
   const reply = replies[replyIndex];
-  const displayedCast = conversation ? reply : cast;
+  const selectedBranch = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (conversation) {
+      selectedBranch.current?.scrollIntoView({
+        behavior: 'instant',
+        block: 'nearest',
+        inline: 'center'
+      });
+    }
+  }, [conversation, replyIndex, replies]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -236,7 +246,7 @@ function Reader({
       top: 0,
       behavior: 'instant'
     });
-  }, [displayedCast?.hash, conversation?.hash]);
+  }, [cast?.hash, conversation?.hash]);
 
   useEffect(() => {
     const liveHashes = new Set(feed.casts.map(c => c.hash));
@@ -391,8 +401,48 @@ function Reader({
           </span>
         </div>
 
+        <section className="conversation-parent">
+          <small className="conversation-label">
+            PARENT CAST
+          </small>
+          <Post
+            key={`${conversation.network}:${conversation.hash}`}
+            cast={conversation}
+          />
+        </section>
+
         {reply ? (
-          <Post key={reply.hash} cast={reply} />
+          <section className="conversation-tree">
+            <div
+              className="conversation-trunk"
+              aria-hidden="true"
+            />
+
+            <div className="conversation-branches">
+              {replies.map((item, i) => (
+                <div
+                  key={`${item.network}:${item.hash}`}
+                  ref={i === replyIndex ? selectedBranch : null}
+                  className={
+                    i === replyIndex
+                      ? 'conversation-branch selected'
+                      : 'conversation-branch'
+                  }
+                >
+                  <button
+                    className="branch-select"
+                    aria-pressed={i === replyIndex}
+                    onClick={() => setReplyIndex(i)}
+                  >
+                    {i === replyIndex ? '◆' : '◇'}
+                    {' '}REPLY {i + 1}
+                  </button>
+
+                  <Post cast={item} />
+                </div>
+              ))}
+            </div>
+          </section>
         ) : (
           <div className="empty conversation-empty">
             <small>CONVERSATION</small>
@@ -423,7 +473,7 @@ function Reader({
         </div>
 
         <p className="gamepad-hints">
-          D-pad Navigate · ○ Return
+          ← → Select branch · ○ Return
         </p>
       </>
     );
