@@ -123,6 +123,7 @@ export interface Profile {
   username?: string;
   display?: string;
   pfp?: string;
+  bio?: string;
 }
 
 // Hypersnap nodes send account ids over 2^32 (accounts made on Hypersnap) as strings, e.g.
@@ -347,9 +348,12 @@ export function getProfileCard(fid: number): Promise<ProfileCard | null> {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       get<{ users?: any[] }>('hypersnap', `/v2/farcaster/user/bulk?fids=${fid}`)
         .then((d) => {
-          const u = d.users?.[0];
+          const u = d.users?.find(
+            user => asId(user?.fid) === fid
+          );
           if (!u) return null;
-          const n = (v: unknown) => (Number.isSafeInteger(v) ? (v as number) : null);
+          const n = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0
+            ? (v as number) : null);
           return { bio: typeof u.profile?.bio?.text === 'string' ? u.profile.bio.text.slice(0, 400) : '', followers: n(u.follower_count), following: n(u.following_count) };
         })
         .catch(() => null),
@@ -530,6 +534,10 @@ function fetchProfile(network: Network, fid: number, key: string): Promise<Profi
         if (type === 'USER_DATA_TYPE_USERNAME') p.username = value;
         else if (type === 'USER_DATA_TYPE_DISPLAY') p.display = value;
         else if (type === 'USER_DATA_TYPE_PFP') p.pfp = value;
+        else if (
+          type === 'USER_DATA_TYPE_BIO' &&
+          typeof value === 'string'
+        ) p.bio = value.slice(0, 400);
       }
       profiles.set(key, p);
       return p;

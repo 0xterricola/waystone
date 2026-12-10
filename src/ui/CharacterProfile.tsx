@@ -34,7 +34,10 @@ export function CharacterProfile({
       })
       .catch(() => {});
 
-    const details = cast.network === 'hypersnap'
+    const details = (
+      cast.network === 'hypersnap' ||
+      cast.fid < 2 ** 32
+    )
       ? getProfileCard(cast.fid)
           .then(value => {
             if (active) setCard(value);
@@ -82,7 +85,23 @@ export function CharacterProfile({
       <div className="character-biography">
         {loading
           ? 'Discovering character…'
-          : card?.bio || 'Biography unavailable.'}
+          : profile?.bio || card?.bio || 'Biography unavailable.'}
+      </div>
+
+      <div className="character-stats">
+        <div>
+          <strong>
+            {card?.followers?.toLocaleString() ?? '—'}
+          </strong>
+          <small>Followers</small>
+        </div>
+
+        <div>
+          <strong>
+            {card?.following?.toLocaleString() ?? '—'}
+          </strong>
+          <small>Following</small>
+        </div>
       </div>
 
       <button
