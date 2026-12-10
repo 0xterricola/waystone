@@ -4,6 +4,7 @@ import {
   type Cast, type CastId, type Profile
 } from '../protocol/api';
 import { Portrait } from './Portrait';
+import { VideoAttachment } from './VideoAttachment';
 
 function safeUrl(value: string): URL | null {
   try {
@@ -44,6 +45,10 @@ function UrlAttachment({ value }: { value: string }) {
         <small>Unsupported attachment</small>
       </div>
     );
+  }
+
+  if (/\.(m3u8|mp4|webm)$/i.test(url.pathname)) {
+    return <VideoAttachment key={url.href} url={url.href} />;
   }
 
   if (isImage(url) && !failed) {

@@ -134,10 +134,30 @@ export function setMusicVolume(value: number) {
   } catch {}
 }
 
+const playingVideos = new Set<symbol>();
+
+export function setVideoPlaying(
+  token: symbol,
+  playing: boolean
+) {
+  const wasPlaying = playingVideos.size > 0;
+
+  if (playing) {
+    playingVideos.add(token);
+  } else {
+    playingVideos.delete(token);
+  }
+
+  if (wasPlaying !== (playingVideos.size > 0)) {
+    syncMusic();
+  }
+}
+
 function syncMusic() {
   try {
     if (
       !musicEnabled ||
+      playingVideos.size > 0 ||
       !context ||
       context.state !== 'running' ||
       document.hidden

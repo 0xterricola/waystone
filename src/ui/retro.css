@@ -619,3 +619,34 @@ a.attachment-card:focus-visible,
 .conversation-empty p {
   color: var(--ws-text-muted);
 }
+
+/* Native dialogue video */
+.video-attachment {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 2px solid var(--ws-border);
+  background: var(--ws-background);
+}
+
+.video-attachment small {
+  color: var(--ws-text-muted);
+  font-size: 11px;
+  letter-spacing: 1px;
+}
+
+.video-attachment video {
+  display: block;
+  width: 100%;
+  max-height: 420px;
+  object-fit: contain;
+  background: #000;
+}
+
+.video-activate {
+  width: 100%;
+  min-height: 100px;
+  color: var(--ws-primary);
+  border-color: var(--ws-primary);
+}
