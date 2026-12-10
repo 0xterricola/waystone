@@ -137,3 +137,60 @@ footer {
   text-align: center;
   margin-top: 24px;
 }
+
+/* Waystone title screen */
+.title-screen {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  position: relative;
+  padding: 32px;
+  background: radial-gradient(
+    ellipse at center, #19251f 0%, #101014 70%
+  );
+}
+
+.title-content {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 18px;
+}
+
+.waystone-mark {
+  width: 120px;
+  color: #a4d8bb;
+}
+
+.title-content h1 {
+  font-size: clamp(36px, 9vw, 72px);
+  letter-spacing: normal;
+  color: #dce7cf;
+  margin: 0;
+}
+
+.title-content p {
+  margin: 0 0 18px;
+  color: #a4b4aa;
+}
+
+.start-button {
+  min-width: 180px;
+  border-color: #a4d8bb;
+  color: #a4d8bb;
+  background: #19251f;
+  font-size: 18px;
+}
+
+.title-status {
+  position: absolute;
+  bottom: 24px;
+  color: #929f98;
+  font: 12px monospace;
+}
+
+.atlas-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}

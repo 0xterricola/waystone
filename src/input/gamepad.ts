@@ -4,7 +4,8 @@ export type GamepadAction =
   | 'next'
   | 'previous'
   | 'select'
-  | 'back';
+  | 'back'
+  | 'start';
 
 const DEAD_ZONE = 0.55;
 const RELEASE_ZONE = 0.35;
@@ -30,6 +31,7 @@ export function useGamepad(
     let armed = false;
     let previousSelect = false;
     let previousBack = false;
+    let previousStart = false;
     let direction = 0;
     let stick = 0;
     let repeatAt = 0;
@@ -38,6 +40,7 @@ export function useGamepad(
       armed = false;
       previousSelect = false;
       previousBack = false;
+      previousStart = false;
       direction = 0;
       stick = 0;
       repeatAt = 0;
@@ -85,6 +88,7 @@ export function useGamepad(
 
       const select = pressed(0);
       const back = pressed(1);
+      const start = pressed(9);
 
       const x = pad.axes[0] ?? 0;
       const y = pad.axes[1] ?? 0;
@@ -111,7 +115,7 @@ export function useGamepad(
       // Require neutral input after connection or focus loss.
       if (!armed) {
         if (
-          !select && !back &&
+          !select && !back && !start &&
           !forward && !backward && stick === 0
         ) armed = true;
         return;
@@ -119,14 +123,17 @@ export function useGamepad(
 
       const selectEdge = select && !previousSelect;
       const backEdge = back && !previousBack;
+      const startEdge = start && !previousStart;
 
       previousSelect = select;
       previousBack = back;
+      previousStart = start;
 
-      if (backEdge || selectEdge) {
-        callback.current(backEdge ? 'back' : 'select');
-        direction = 0;
-        repeatAt = 0;
+      if (backEdge || selectEdge || startEdge) {
+        callback.current(
+          backEdge ? 'back' : startEdge ? 'start' : 'select'
+        );
+        reset();
         return;
       }
 

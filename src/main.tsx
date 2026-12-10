@@ -198,6 +198,7 @@ function Reader({
 }
 
 function App() {
+  const [started, setStarted] = useState(false);
   const [library, setLibrary] = useState(loadLibrary);
   const [active, setActive] =
     useState<Cartridge | 'live' | null>(null);
@@ -210,6 +211,12 @@ function App() {
   >(null);
 
   function handleGamepad(action: GamepadAction) {
+    if (!started) {
+      if (action === 'select' || action === 'start') {
+        setStarted(true);
+      }
+      return;
+    }
     if (active) {
       if (action === 'back') {
         setActive(null);
@@ -222,6 +229,11 @@ function App() {
     }
 
     if (busy) return;
+
+    if (action === 'back') {
+      setStarted(false);
+      return;
+    }
 
     if (action === 'next') {
       setSelection(i => Math.min(library.length, i + 1));
@@ -239,11 +251,39 @@ function App() {
   const connected = useGamepad(handleGamepad, !active);
 
   useEffect(() => {
-    if (connected && !active) {
+    if (connected && started && !active) {
       document.querySelector('.cartridge.is-selected')
         ?.scrollIntoView({ block: 'nearest' });
     }
-  }, [selection, connected, active]);
+  }, [selection, connected, active, started]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.repeat || event.defaultPrevented) return;
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+          target.isContentEditable
+        )
+      ) return;
+
+      if (!started && event.key === 'Enter') {
+        event.preventDefault();
+        setStarted(true);
+      } else if (
+        started && !active && !busy && event.key === 'Escape'
+      ) {
+        event.preventDefault();
+        setStarted(false);
+      }
+    }
+
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [started, active, busy]);
 
   async function add() {
     setBusy(true);
@@ -263,12 +303,52 @@ function App() {
     }
   }
 
+  if (!started) {
+    return (
+      <main className="title-screen">
+        <div className="title-content">
+          <svg
+            className="waystone-mark"
+            viewBox="0 0 120 120"
+            aria-hidden="true"
+          >
+            <circle cx="60" cy="60" r="48"
+              fill="none" stroke="#35453e" />
+            <path d="M60 8L86 34V92L60 112L34 92V34Z"
+              fill="#253c34" stroke="currentColor"
+              strokeWidth="2" />
+            <path d="M60 28L74 60L60 92L46 60Z"
+              fill="currentColor" />
+          </svg>
+
+          <h1>WAYSTONE</h1>
+          <p>A playable interface for the social web.</p>
+
+          <button
+            className="start-button"
+            onClick={() => setStarted(true)}
+          >
+            Press Start
+          </button>
+
+          <small>
+            {connected ? 'Cross / Options / Enter' : 'Enter'}
+          </small>
+        </div>
+
+        <div className="title-status">
+          {connected ? 'Controller connected' : 'Keyboard / Mouse'}
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="console">
       <header>
-        <h1>🐈‍⬛ WAYSTONE</h1>
+        <h1>WAYSTONE</h1>
         <span className="controller-status">
-          {connected ? '● CONTROLLER' : '○ KEYBOARD'} · V0.2
+          {connected ? '● CONTROLLER' : '○ KEYBOARD'} · V0.3
         </span>
       </header>
 
@@ -280,7 +360,13 @@ function App() {
         />
       ) : (
         <section className="library">
-          <h2>CHOOSE YOUR PATH</h2>
+          <div className="atlas-heading">
+            <h2>CHOOSE YOUR PATH</h2>
+            <button
+              disabled={busy}
+              onClick={() => setStarted(false)}
+            >Back</button>
+          </div>
 
           <button
             className={
@@ -336,7 +422,7 @@ function App() {
         <div className="gamepad-hints">
           {active
             ? 'D-PAD / L1 / R1 Navigate · ○ Return'
-            : 'D-PAD Navigate · ✕ Select'}
+            : 'D-PAD Navigate · ✕ Select · ○ Back'}
         </div>
       )}
 
