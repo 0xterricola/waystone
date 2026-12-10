@@ -1,3 +1,4 @@
+import { usePersonalWorld } from './ui/PersonalWorld';
 import { CharacterProfile } from './ui/CharacterProfile';
 import { useReplies } from './reader/useReplies';
 import {
@@ -202,6 +203,25 @@ function Reader({
   const [interactionOpen, setInteractionOpen] = useState(false);
   const [interactionSelection, setInteractionSelection] = useState(0);
   const [character, setCharacter] = useState<Cast | null>(null);
+  const [personalWorld, setPersonalWorld] =
+    useState<Cast | null>(null);
+  const [worldIndex, setWorldIndex] = useState(0);
+
+  const world = usePersonalWorld(personalWorld);
+  const worldCast = personalWorld
+    ? world.casts[worldIndex]
+    : undefined;
+
+  function enterPersonalWorld() {
+    if (!character || paused) return;
+    setWorldIndex(0);
+    setPersonalWorld(character);
+  }
+
+  function exitPersonalWorld() {
+    setPersonalWorld(null);
+    setWorldIndex(0);
+  }
 
   const interactionTarget = conversation ? reply : cast;
   const branchPreview = useReplies(reply);
@@ -291,7 +311,10 @@ function Reader({
       top: 0,
       behavior: 'instant'
     });
-  }, [cast?.hash, conversation?.hash]);
+  }, [
+    cast?.hash, conversation?.hash,
+    character?.fid, personalWorld?.fid, worldCast?.hash
+  ]);
 
   useEffect(() => {
     const liveHashes = new Set(feed.casts.map(c => c.hash));
@@ -370,9 +393,26 @@ function Reader({
   function dispatch(action: InputAction) {
     if (paused) return;
 
+    if (personalWorld) {
+      if (action === 'eject') {
+        exitPersonalWorld();
+      } else if (action === 'next') {
+        setWorldIndex(i =>
+          Math.min(Math.max(0, world.casts.length - 1), i + 1)
+        );
+      } else if (action === 'previous') {
+        setWorldIndex(i => Math.max(0, i - 1));
+      } else if (action === 'latest') {
+        setWorldIndex(0);
+      }
+      return;
+    }
+
     if (character) {
       if (action === 'eject') {
         setCharacter(null);
+      } else if (action === 'explore') {
+        enterPersonalWorld();
       }
       return;
     }
@@ -495,14 +535,65 @@ function Reader({
     conversation, replies, replyIndex,
     conversationPath, feedAnchor,
     branchPreview, replyPreview,
-    character, interactionOpen, interactionSelection
+    character, interactionOpen, interactionSelection,
+    personalWorld, world, worldIndex
   ]);
+
+  if (personalWorld) {
+    return (
+      <>
+        <div className="hud">
+          <span>PERSONAL WORLD</span>
+          <span>{world.status.toUpperCase()}</span>
+          <span>
+            {worldCast ? worldIndex + 1 : 0}/{world.casts.length}
+          </span>
+        </div>
+
+        {worldCast ? (
+          <Post
+            key={`${worldCast.network}:${worldCast.hash}`}
+            cast={worldCast}
+          />
+        ) : (
+          <div className="empty">
+            {world.status === 'loading'
+              ? 'Discovering personal world…'
+              : world.status === 'error'
+                ? 'Personal world unavailable.'
+                : 'No original casts found.'}
+          </div>
+        )}
+
+        <div className="controls">
+          <button
+            disabled={worldIndex === 0}
+            onClick={() => dispatch('previous')}
+          >← Newer</button>
+
+          <button onClick={() => dispatch('eject')}>
+            Return
+          </button>
+
+          <button
+            disabled={worldIndex + 1 >= world.casts.length}
+            onClick={() => dispatch('next')}
+          >Older →</button>
+        </div>
+
+        <p className="gamepad-hints">
+          D-pad Navigate · △ Latest · ○ Profile
+        </p>
+      </>
+    );
+  }
 
   if (character) {
     return (
       <CharacterProfile
         key={`${character.network}:${character.fid}`}
         cast={character}
+        onExplore={enterPersonalWorld}
         onReturn={() => setCharacter(null)}
       />
     );

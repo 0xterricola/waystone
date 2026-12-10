@@ -10,9 +10,11 @@ import { Portrait } from './Portrait';
 
 export function CharacterProfile({
   cast,
+  onExplore,
   onReturn
 }: {
   cast: Cast;
+  onExplore: () => void;
   onReturn: () => void;
 }) {
   const [profile, setProfile] = useState<Profile>();
@@ -103,6 +105,13 @@ export function CharacterProfile({
           <small>Following</small>
         </div>
       </div>
+
+      <button
+        className="explore-conversation"
+        onClick={onExplore}
+      >
+        ✕ Explore personal world
+      </button>
 
       <button
         className="character-return"
