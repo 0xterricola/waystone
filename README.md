@@ -47,14 +47,15 @@ and mouse navigation for computer players.
 | Action | Keyboard | PlayStation 5 |
 | --- | --- | --- |
 | Start | Enter | Cross / Options |
-| Navigate | Arrow keys | D-pad / Left stick |
+| Navigate menus | Arrow keys | D-pad / Left stick |
 | Select / Interact | Enter | Cross |
 | Return | Escape | Circle |
 | Menu | M | Options |
 | Inventory (Atlas) | I | Triangle |
 | Latest post (Feed) | Home | Triangle |
-| Previous | Left / Up | L1 |
-| Next | Right / Down | R1 |
+| Scroll content (Reader) | Up / Down | Left stick vertical |
+| Previous (Reader) | Left | L1 |
+| Next (Reader) | Right | R1 |
 
 Connect a controller through USB or Bluetooth, press a
 button to activate it and keep the browser window focused.

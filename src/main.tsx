@@ -118,6 +118,42 @@ function Post({ cast }: { cast: Cast }) {
   );
 }
 
+function scrollReader(delta: number): boolean {
+  const console = document.querySelector<HTMLElement>('.console');
+
+  if (!console) return false;
+
+  const reading = console.querySelector(
+    ':scope > article.cast, :scope > .conversation-parent'
+  );
+
+  if (!reading) return false;
+
+  if (delta === 0) return true;
+
+  const post = console.querySelector<HTMLElement>(
+    ':scope > article.cast'
+  );
+
+  if (
+    post &&
+    /auto|scroll/.test(getComputedStyle(post).overflowY)
+  ) {
+    post.scrollTop += delta;
+  } else if (
+    /auto|scroll/.test(getComputedStyle(console).overflowY)
+  ) {
+    console.scrollTop += delta;
+  } else {
+    window.scrollBy({
+      top: delta,
+      behavior: 'instant'
+    });
+  }
+
+  return true;
+}
+
 function Reader({
   cartridge,
   onEject,
@@ -511,6 +547,18 @@ function Reader({
         )
       ) return;
 
+      if (
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowDown'
+      ) {
+        const delta = event.key === 'ArrowDown' ? 48 : -48;
+
+        if (scrollReader(delta)) {
+          event.preventDefault();
+          return;
+        }
+      }
+
       const actions: Record<string, InputAction> = {
         ArrowDown: 'next',
         ArrowRight: 'next',
@@ -591,7 +639,7 @@ function Reader({
         </div>
 
         <p className="gamepad-hints">
-          D-pad Navigate · △ Latest · ○ Profile
+          ↑ ↓ Scroll · ← → Navigate · △ Latest · ○ Profile
         </p>
       </>
     );
@@ -752,7 +800,7 @@ function Reader({
         </button>
 
         <p className="gamepad-hints">
-          ← → Select · ✕ Descend · ○ Return
+          ↑ ↓ Scroll · ← → Select · ✕ Descend · ○ Return
         </p>
       </>
     );
@@ -1346,17 +1394,7 @@ function App() {
         return false;
       }
 
-      const post = document.querySelector<HTMLElement>(
-        'html[data-theme="waystone.leonida"] .console > article.cast'
-      );
-
-      if (!post) return false;
-
-      if (post.scrollHeight > post.clientHeight) {
-        post.scrollTop += delta;
-      }
-
-      return true;
+      return scrollReader(delta);
     }
   );
 
@@ -1932,14 +1970,15 @@ function App() {
               <tbody>
                 {[
                   ['Start', 'Enter', '✕ / Options'],
-                  ['Navigate', 'Arrow keys', 'D-pad / Left stick'],
+                  ['Navigate menus', 'Arrow keys', 'D-pad / Left stick'],
                   ['Select / Interact', 'Enter', '✕ Cross'],
                   ['Return', 'Esc', '○ Circle'],
                   ['Menu', 'M', 'Options'],
                   ['Inventory (Atlas)', 'I', '△ Triangle'],
                   ['Latest (Feed)', 'Home', '△ Triangle'],
-                  ['Previous', '← / ↑', 'L1'],
-                  ['Next', '→ / ↓', 'R1']
+                  ['Scroll content', '↑ / ↓', 'Left stick ↑ / ↓'],
+                  ['Previous post', '←', 'L1 / D-pad'],
+                  ['Next post', '→', 'R1 / D-pad']
                 ].map(([action, keyboard, gamepad]) => (
                   <tr key={action}>
                     <th scope="row">{action}</th>

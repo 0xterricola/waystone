@@ -159,7 +159,6 @@ export function useGamepad(
 
       if (
         !forward && !backward &&
-        Math.abs(y) >= Math.abs(x) &&
         stick !== 0
       ) {
         const strength = Math.max(
@@ -171,7 +170,9 @@ export function useGamepad(
         const delta =
           Math.sign(y) * strength * elapsed * 0.7;
 
-        if (scrollCallback.current?.(delta)) {
+        if (scrollCallback.current?.(
+          Math.abs(y) >= Math.abs(x) ? delta : 0
+        )) {
           nextDirection = 0;
         }
       }
