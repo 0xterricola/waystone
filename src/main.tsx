@@ -1,3 +1,4 @@
+import { cartridgeCurator } from './cartridges/cartridge';
 import { usePersonalWorld } from './ui/PersonalWorld';
 import { CharacterProfile } from './ui/CharacterProfile';
 import { useReplies } from './reader/useReplies';
@@ -1655,7 +1656,8 @@ function App() {
                 identity={JSON.stringify([
                   selectedCartridge.name,
                   selectedCartridge.network,
-                  selectedCartridge.accounts
+                  selectedCartridge.accounts,
+                   selectedCartridge.id
                 ])}
               />
 
@@ -1664,9 +1666,9 @@ function App() {
                 {selectedCartridge.name}
               </h3>
 
-              {selectedCartridge.author && (
+              {cartridgeCurator(selectedCartridge) && (
                 <small>
-                  By {selectedCartridge.author} (unverified)
+                  By {cartridgeCurator(selectedCartridge)} (unverified)
                 </small>
               )}
 
@@ -1765,7 +1767,8 @@ function App() {
                   : JSON.stringify([
                       library[selection - 1]?.name,
                       library[selection - 1]?.network,
-                      library[selection - 1]?.accounts
+                      library[selection - 1]?.accounts,
+                      library[selection - 1]?.id
                     ])}
               />
 
@@ -1789,9 +1792,9 @@ function App() {
                     </span>
                   )}
 
-                  {selectedCartridge.author && (
+                  {cartridgeCurator(selectedCartridge) && (
                     <small>
-                      By {selectedCartridge.author}
+                      By {cartridgeCurator(selectedCartridge)}
                     </small>
                   )}
 
