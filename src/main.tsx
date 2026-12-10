@@ -1,3 +1,4 @@
+import { Attachments } from './ui/Attachments';
 import { AUDIO_PALETTES } from './audio/palettes';
 import {
   findDuplicateCartridge, importCartridgeFile
@@ -88,11 +89,7 @@ function Post({ cast }: { cast: Cast }) {
         <p>{cast.text}</p>
       </div>
 
-      {cast.embeds.length > 0 && (
-        <div className="dialogue-attachments">
-          <small>{cast.embeds.length} attachment(s)</small>
-        </div>
-      )}
+      <Attachments embeds={cast.embeds} />
     </article>
   );
 }

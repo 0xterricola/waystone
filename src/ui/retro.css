@@ -432,3 +432,52 @@ textarea:focus-visible {
 .audio-menu small {
   margin-top: 8px;
 }
+
+/* Dialogue media */
+.dialogue-attachments {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.attachment-image {
+  display: block;
+  overflow: hidden;
+  border: 2px solid var(--ws-border);
+  background: var(--ws-background);
+}
+
+.attachment-image img {
+  display: block;
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+}
+
+.attachment-card {
+  display: grid;
+  gap: 6px;
+  padding: 14px;
+  border: 2px solid var(--ws-border);
+  background: var(--ws-surface-raised);
+  color: var(--ws-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.attachment-card small,
+.attachment-card span {
+  color: var(--ws-text-muted);
+  font-size: 12px;
+}
+
+.attachment-card strong {
+  color: var(--ws-primary);
+}
+
+a.attachment-card:hover,
+a.attachment-card:focus-visible,
+.attachment-image:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 3px;
+}
