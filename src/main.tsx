@@ -1,4 +1,8 @@
 import {
+  findDuplicateCartridge
+} from './cartridges/cartridge';
+
+import {
   StrictMode, useEffect, useState,
   useRef, useLayoutEffect
 } from 'react';
@@ -772,6 +776,16 @@ function App() {
 
     try {
       const cartridge = await importCartridge(input);
+      const duplicate = findDuplicateCartridge(
+        library, cartridge
+      );
+
+      if (duplicate) {
+        throw new Error(
+          `This world already exists as "${duplicate.name}"`
+        );
+      }
+
       const next = [...library, cartridge];
 
       saveLibrary(next);

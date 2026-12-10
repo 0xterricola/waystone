@@ -106,6 +106,27 @@ async function readBounded(response: Response): Promise<string> {
   }
 }
 
+export function cartridgeIdentity(
+  cartridge: Cartridge
+): string {
+  return JSON.stringify([
+    cartridge.network,
+    cartridge.hideReplies === true,
+    [...new Set(cartridge.accounts)].sort((a, b) => a - b)
+  ]);
+}
+
+export function findDuplicateCartridge(
+  library: Cartridge[],
+  candidate: Cartridge
+): Cartridge | undefined {
+  const identity = cartridgeIdentity(candidate);
+
+  return library.find(
+    item => cartridgeIdentity(item) === identity
+  );
+}
+
 const KEY = 'waystone:cartridges:v1';
 
 export function loadLibrary(): Cartridge[] {
