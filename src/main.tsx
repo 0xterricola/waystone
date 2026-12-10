@@ -113,8 +113,10 @@ function Reader({
   cartridge,
   onEject,
   controller,
-  paused
+  paused,
+  includeLiveReplies
 }: {
+  includeLiveReplies: boolean;
   cartridge: Cartridge | 'live';
   onEject: () => void;
   paused: boolean;
@@ -139,11 +141,12 @@ function Reader({
   const candidates = merged.filter(c =>
     !feed.removed.has(c.hash) &&
     (
-      cartridge === 'live' ||
-      (
-        cartridge.accounts.includes(c.fid) &&
-        (!cartridge.hideReplies || !c.parent)
-      )
+      cartridge === 'live'
+        ? (includeLiveReplies || !(c.parent || c.parentUrl))
+        : (
+          cartridge.accounts.includes(c.fid) &&
+          (!cartridge.hideReplies || !c.parent)
+        )
     )
   );
 
@@ -336,6 +339,30 @@ function Reader({
 }
 
 function App() {
+  const [includeLiveReplies, setIncludeLiveReplies] =
+    useState(() => {
+      try {
+        return localStorage.getItem(
+          'waystone:live-replies:v1'
+        ) === 'on';
+      } catch {
+        return false;
+      }
+    });
+
+  function toggleLiveReplies() {
+    setIncludeLiveReplies(previous => !previous);
+  }
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'waystone:live-replies:v1',
+        includeLiveReplies ? 'on' : 'off'
+      );
+    } catch {}
+  }, [includeLiveReplies]);
+
   const [soundEnabled, setSoundEnabled] =
     useState(audioEnabled);
 
@@ -627,6 +654,11 @@ function App() {
   }
 
   function selectPauseAction(i: number) {
+    if (i === 6) {
+      toggleLiveReplies();
+      return;
+    }
+
     if (i === 5) {
       setAudioSelection(0);
       setAudioOpen(true);
@@ -713,7 +745,7 @@ function App() {
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(5, i + 1));
+        setPauseSelection(i => Math.min(6, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -1006,6 +1038,7 @@ function App() {
 
       {active ? (
         <Reader
+          includeLiveReplies={includeLiveReplies}
           cartridge={active}
           onEject={() => setActive(null)}
           controller={controller}
@@ -1453,7 +1486,8 @@ function App() {
             'Appearance',
             'Return to Atlas',
             'Return to title',
-            'Audio'
+            'Audio',
+            `Live World replies: ${includeLiveReplies ? 'On' : 'Off'}`
           ].map((label, i) => (
             <button
               key={i}
