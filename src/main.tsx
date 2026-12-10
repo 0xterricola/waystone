@@ -1,4 +1,3 @@
-import { discoverReplies } from './reader/replies';
 import { useReplies } from './reader/useReplies';
 import {
   collectArrivals, reconcileUnread
@@ -174,7 +173,19 @@ function Reader({
       );
 
   const cast = shown[index];
-  const replyPreview = useReplies(cast);
+  const [conversationPath, setConversationPath] =
+    useState<Array<{
+      parent: Cast;
+      replies: Cast[];
+      index: number;
+    }>>([]);
+
+  const [feedAnchor, setFeedAnchor] =
+    useState<string | null>(null);
+
+  const replyPreview = useReplies(
+    conversationPath.length === 0 ? cast : undefined
+  );
   const replyCount = replyPreview.result?.replies.length ?? 0;
   const canExplore = replyPreview.status === 'ready' && replyCount > 0;
 
@@ -186,6 +197,19 @@ function Reader({
   const [repliesError, setRepliesError] = useState(false);
 
   const reply = replies[replyIndex];
+  const branchPreview = useReplies(reply);
+  const branchCount = branchPreview.result?.replies.length ?? 0;
+
+  const canDescend =
+    !!reply &&
+    branchPreview.status === 'ready' &&
+    branchCount > 0 &&
+    conversationPath.length < 16 &&
+    !conversationPath.some(frame =>
+      frame.parent.network === reply.network &&
+      frame.parent.hash.toLowerCase() === reply.hash.toLowerCase()
+    ) &&
+    conversation?.hash.toLowerCase() !== reply.hash.toLowerCase();
   const selectedBranch = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -198,42 +222,56 @@ function Reader({
     }
   }, [conversation, replyIndex, replies]);
 
-  useEffect(() => {
-    if (!conversation) return;
-
-    let active = true;
-
-    setRepliesLoading(true);
-    setRepliesError(false);
-
-    discoverReplies(conversation).then(result => {
-      if (!active) return;
-      setReplies(result.replies);
-    }).catch(() => {
-      if (active) setRepliesError(true);
-    }).finally(() => {
-      if (active) setRepliesLoading(false);
-    });
-
-    return () => { active = false; };
-  }, [conversation]);
-
   function openConversation() {
     if (!cast || conversation || !canExplore) return;
 
+    setFeedAnchor(cast.hash);
     setSelectedHash(cast.hash);
     setInitializing(false);
-    setReplies([]);
+    setConversationPath([]);
+    setReplies(replyPreview.result!.replies);
     setReplyIndex(0);
     setRepliesError(false);
-    setRepliesLoading(true);
+    setRepliesLoading(false);
     setConversation(cast);
+  }
+
+  function descendConversation() {
+    if (!conversation || !reply || !canDescend) return;
+
+    setConversationPath(path => [
+      ...path,
+      {
+        parent: conversation,
+        replies,
+        index: replyIndex
+      }
+    ]);
+
+    setConversation(reply);
+    setReplies(branchPreview.result!.replies);
+    setReplyIndex(0);
+    setRepliesError(false);
+    setRepliesLoading(false);
   }
 
   function closeConversation() {
     if (!conversation) return;
 
-    setSelectedHash(conversation.hash);
+    const previous =
+      conversationPath[conversationPath.length - 1];
+
+    if (previous) {
+      setConversation(previous.parent);
+      setReplies(previous.replies);
+      setReplyIndex(previous.index);
+      setConversationPath(path => path.slice(0, -1));
+      return;
+    }
+
+    setSelectedHash(feedAnchor ?? conversation.hash);
+    setFeedAnchor(null);
+    setConversationPath([]);
     setConversation(null);
     setReplies([]);
     setReplyIndex(0);
@@ -299,6 +337,8 @@ function Reader({
     if (conversation) {
       if (action === 'eject') {
         closeConversation();
+      } else if (action === 'explore') {
+        descendConversation();
       } else if (action === 'next') {
         setReplyIndex(i =>
           Math.min(Math.max(0, replies.length - 1), i + 1)
@@ -384,14 +424,16 @@ function Reader({
     return () => window.removeEventListener('keydown', onKey);
   }, [
     shown, index, onEject, paused,
-    conversation, replies, replyIndex
+    conversation, replies, replyIndex,
+    conversationPath, feedAnchor,
+    branchPreview, replyPreview
   ]);
 
   if (conversation) {
     return (
       <>
         <div className="hud">
-          <span>CONVERSATION</span>
+          <span>CONVERSATION · LEVEL {conversationPath.length + 1}</span>
           <span>
             {repliesLoading ? 'LOADING' :
               repliesError ? 'UNAVAILABLE' : 'REPLIES'}
@@ -472,8 +514,26 @@ function Reader({
           >Next →</button>
         </div>
 
+        <button
+          className="explore-conversation"
+          disabled={!canDescend}
+          onClick={() => dispatch('explore')}
+        >
+          {conversationPath.length >= 16
+            ? 'Exploration depth limit'
+            : branchPreview.status === 'loading'
+              ? 'Discovering branch…'
+              : branchPreview.status === 'error'
+                ? 'Branch unavailable'
+                : branchCount === 0
+                  ? 'End of branch'
+                  : !canDescend
+                    ? 'Branch already visited'
+                    : `✕ Explore branch · ${branchCount}${branchPreview.result?.truncated ? '+' : ''} ${branchCount === 1 ? 'reply' : 'replies'}`}
+        </button>
+
         <p className="gamepad-hints">
-          ← → Select branch · ○ Return
+          ← → Select · ✕ Descend · ○ Return
         </p>
       </>
     );
