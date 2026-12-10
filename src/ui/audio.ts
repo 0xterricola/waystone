@@ -1,3 +1,4 @@
+import { MusicEngine } from '../audio/music';
 import {
   resolveAudioPalette,
   type Sound,
@@ -32,13 +33,16 @@ export function setAudioEnabled(value: boolean) {
 }
 
 export async function unlockAudio() {
-  if (!enabled) return;
+  if (!enabled && !musicEnabled) return;
 
   try {
     context ??= new AudioContext();
 
-    if (context.state === 'suspended') {
+    const wasRunning = context.state === 'running';
+
+    if (!wasRunning) {
       await context.resume();
+      syncMusic();
     }
   } catch {
     // Audio must never interrupt navigation.
@@ -70,7 +74,86 @@ export function setAudioPalette(id: string): AudioPalette {
     // Retain the session preference.
   }
 
+  syncMusic();
   return palette;
+}
+
+const MUSIC_KEY = 'waystone:music:v1';
+const MUSIC_VOLUME_KEY = 'waystone:music-volume:v1';
+
+const music = new MusicEngine();
+
+let musicEnabled = false;
+let musicVolume = 0.35;
+
+try {
+  musicEnabled = localStorage.getItem(MUSIC_KEY) === 'on';
+
+  const stored = localStorage.getItem(MUSIC_VOLUME_KEY);
+
+  if (stored !== null) {
+    const value = Number(stored);
+
+    if (Number.isFinite(value)) {
+      musicVolume = Math.max(0, Math.min(1, value));
+    }
+  }
+} catch {
+  // Retain defaults.
+}
+
+export function isMusicEnabled(): boolean {
+  return musicEnabled;
+}
+
+export function getMusicVolume(): number {
+  return musicVolume;
+}
+
+export function setMusicVolume(value: number) {
+  if (!Number.isFinite(value)) return;
+
+  musicVolume = Math.max(0, Math.min(1, value));
+
+  music.setVolume(musicVolume);
+
+  try {
+    localStorage.setItem(
+      MUSIC_VOLUME_KEY, String(musicVolume)
+    );
+  } catch {}
+}
+
+function syncMusic() {
+  try {
+    if (
+      !musicEnabled ||
+      !context ||
+      context.state !== 'running' ||
+      document.hidden
+    ) {
+      music.stop();
+      return;
+    }
+
+    music.start(context, palette.id, musicVolume);
+  } catch {
+    music.stop();
+  }
+}
+
+export function setMusicEnabled(value: boolean) {
+  musicEnabled = value;
+
+  try {
+    localStorage.setItem(MUSIC_KEY, value ? 'on' : 'off');
+  } catch {}
+
+  syncMusic();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', syncMusic);
 }
 
 let lastSound = -Infinity;
