@@ -229,3 +229,60 @@ textarea:focus-visible {
     gap: 12px;
   }
 }
+
+/* Screen transitions */
+:root {
+  --ws-transition-screen: 220ms;
+  --ws-transition-dialogue: 120ms;
+}
+
+.title-content,
+.atlas-carousel,
+.inventory-menu,
+.appearance-menu {
+  animation: ws-screen-enter
+    var(--ws-transition-screen) ease-out both;
+}
+
+.cast {
+  animation: ws-dialogue-enter
+    var(--ws-transition-dialogue) ease-out both;
+}
+
+.pause-menu[open] {
+  animation: ws-screen-enter
+    var(--ws-transition-screen) ease-out both;
+}
+
+@keyframes ws-screen-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ws-dialogue-enter {
+  from {
+    opacity: .65;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-content,
+  .atlas-carousel,
+  .inventory-menu,
+  .appearance-menu,
+  .cast,
+  .pause-menu[open] {
+    animation: none;
+  }
+}
