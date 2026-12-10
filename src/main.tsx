@@ -30,6 +30,7 @@ import {
 import './styles.css';
 import { TitleLandscape } from './ui/TitleLandscape';
 import { CartridgeArt } from './ui/CartridgeArt';
+import { Portrait } from './ui/Portrait';
 import './ui/retro.css';
 
 type InputAction = 'next' | 'previous' | 'eject' | 'latest';
@@ -49,16 +50,35 @@ function Post({ cast }: { cast: Cast }) {
 
   return (
     <article className="cast">
-      <div className="author">
-        @{profile?.username ?? cast.fid}
-      </div>
-      <div className="metadata">
+      <div className="dialogue-character">
+        <Portrait
+          identity={`${cast.network}:${cast.fid}`}
+          url={profile?.pfp}
+        />
 
-        {new Date(cast.ts).toLocaleString()}
+        <div className="character-identity">
+          {profile?.display && (
+            <strong className="character-name">
+              {profile.display}
+            </strong>
+          )}
+          <div className="author">
+            @{profile?.username ?? cast.fid}
+          </div>
+          <div className="metadata">
+            {new Date(cast.ts).toLocaleString()}
+          </div>
+        </div>
       </div>
-      <p>{cast.text}</p>
+
+      <div className="dialogue-text">
+        <p>{cast.text}</p>
+      </div>
+
       {cast.embeds.length > 0 && (
-        <small>{cast.embeds.length} attachment(s)</small>
+        <div className="dialogue-attachments">
+          <small>{cast.embeds.length} attachment(s)</small>
+        </div>
       )}
     </article>
   );
@@ -234,16 +254,16 @@ function Reader({
         <button
           disabled={index === 0}
           onClick={() => dispatch('previous')}
-        >← Previous</button>
+        >← Newer</button>
 
         <button onClick={() => dispatch('eject')}>
-          ⏏ Eject
+          Return
         </button>
 
         <button
           disabled={index + 1 >= shown.length}
           onClick={() => dispatch('next')}
-        >Next →</button>
+        >Older →</button>
       </div>
     </>
   );
