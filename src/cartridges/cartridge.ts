@@ -177,11 +177,186 @@ export function findDuplicateCartridge(
   );
 }
 
+const STARTER_CARTRIDGES: unknown[] = [
+  {
+    "format": "caster-list",
+    "version": 1,
+    "id": "c338b165-e206-4c75-bb18-04900a5027b6",
+    "revision": 1,
+    "name": "poidh top 100",
+    "description": "the top 100 users on poidh.xyz/leaderboard who also have a FC/HS handle (snapshot Dec 2026)",
+    "emoji": "📋",
+    "network": "combined",
+    "accounts": [
+      247898,
+      14364,
+      191449,
+      18723,
+      644823,
+      6048,
+      5650,
+      3621,
+      10174,
+      4895,
+      7341,
+      17064,
+      2904,
+      8152,
+      475488,
+      264668,
+      99,
+      212703,
+      317777,
+      397668,
+      6886,
+      527771,
+      453066,
+      853370,
+      12048,
+      15983,
+      15211,
+      2210,
+      1127682,
+      361974,
+      1,
+      13089,
+      270504,
+      7097,
+      18077,
+      19640,
+      8332,
+      509578,
+      1725,
+      314353,
+      21485,
+      526763,
+      17324,
+      13874,
+      1331766,
+      1019663,
+      15207,
+      3319217,
+      2091,
+      312016,
+      443978,
+      1104991,
+      1377953,
+      196278,
+      416580,
+      191648,
+      1119246,
+      940141,
+      196509,
+      4163,
+      942435,
+      251849,
+      510796,
+      2855,
+      264608,
+      212672,
+      461719,
+      1036860,
+      875987,
+      12239,
+      939138,
+      6786,
+      469678
+    ],
+    "curator": {
+      "network": "farcaster",
+      "fid": 2210,
+      "username": "kenny"
+    },
+    "verified": true,
+    "proof": {
+      "alg": "ed25519",
+      "fid": 2210,
+      "signer": "0x69b37120a57bcf9d7272fc30188fa28d28a4babb74bc49222f40c15ce1e07678",
+      "keyOn": "farcaster",
+      "signedAt": "2026-12-05T03:29:09.696Z",
+      "contentHash": "sha256:4f8cdc5ad2106160506621fcb829be3051da7f33533ef56404ccf65749795f49",
+      "message": "caster-list v1\ncurator fid: 2210\ncontent: sha256:4f8cdc5ad2106160506621fcb829be3051da7f33533ef56404ccf65749795f49\nsigned at: 2026-12-05T03:29:09.696Z",
+      "signature": "0x247c99fde293a79245ec82342204ee44971746973c405ed3053bef21eebeb01233aca03555d686d6ec9037fe427e3dccc6b16ddac6d35a6f03dcdd197ee97c03"
+    },
+    "synced": true,
+    "url": "https://tabbycats.party/f/QyLfjTkq"
+  },
+  {
+    "format": "caster-list",
+    "version": 1,
+    "id": "e57c6daf-f22e-4e60-8e5e-772cfac5db59",
+    "revision": 1,
+    "name": "Who's Paying",
+    "emoji": "📋",
+    "network": "combined",
+    "accounts": [
+      2210,
+      814040,
+      3757,
+      19640,
+      3351620,
+      1079922,
+      13089,
+      214447,
+      20005,
+      360439,
+      4167,
+      5818,
+      6236
+    ],
+    "curator": {
+      "network": "farcaster",
+      "fid": 1017205,
+      "username": "coolhat"
+    },
+    "verified": true,
+    "proof": {
+      "alg": "ed25519",
+      "fid": 1017205,
+      "signer": "0x813d7efbf5c533dae590e774d2f56b4219ca2233926d46c0773800e66d86b543",
+      "keyOn": "farcaster",
+      "signedAt": "2026-12-04T21:24:34.379Z",
+      "contentHash": "sha256:aedca981e6010b9083c9c515e466488c76c576bdb2cb030a8c3b82d1d9aa900a",
+      "message": "caster-list v1\ncurator fid: 1017205\ncontent: sha256:aedca981e6010b9083c9c515e466488c76c576bdb2cb030a8c3b82d1d9aa900a\nsigned at: 2026-12-04T21:24:34.379Z",
+      "signature": "0x60a1c0df6015fecb3d642b6996cd8c4365f5b7199840ac743b481f57113ee8408e0afed599c83ccfe3e15d7c80c6a51b44c62559732a7dd3fcc1f2165c2ffa08"
+    },
+    "synced": true,
+    "url": "https://tabbycats.party/f/fCN4Wusb"
+  }
+];
+
+export function cartridgeCurator(
+  cartridge: Cartridge
+): string | undefined {
+  const curator = cartridge.curator;
+
+  if (curator && typeof curator === 'object') {
+    const username = (curator as Record<string, unknown>).username;
+
+    if (
+      typeof username === 'string' &&
+      /^[a-zA-Z0-9_.-]{1,64}$/.test(username)
+    ) {
+      return '@' + username;
+    }
+  }
+
+  return cartridge.author;
+}
+
 const KEY = 'waystone:cartridges:v1';
 
 export function loadLibrary(): Cartridge[] {
   try {
-    const value = JSON.parse(localStorage.getItem(KEY) || '[]');
+    const stored = localStorage.getItem(KEY);
+
+    if (stored === null) {
+      const starters = STARTER_CARTRIDGES.map(parseCartridge);
+      saveLibrary(starters);
+      return starters;
+    }
+
+    const value = JSON.parse(stored);
     return Array.isArray(value)
       ? value.map(parseCartridge)
       : [];

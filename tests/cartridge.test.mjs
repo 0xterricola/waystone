@@ -366,3 +366,55 @@ test('library persistence round-trip', () => {
     delete globalThis.localStorage;
   }
 });
+
+test('first launch initializes starter cartridges', () => {
+  const storage = new Map();
+
+  globalThis.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value)
+  };
+
+  try {
+    const library = loadLibrary();
+
+    assert.equal(library.length, 2);
+    assert.equal(library[0].name, 'poidh top 100');
+    assert.equal(library[0].accounts.length, 73);
+    assert.equal(library[0].curator.username, 'kenny');
+
+    assert.equal(library[1].name, "Who's Paying");
+    assert.equal(library[1].accounts.length, 13);
+    assert.equal(library[1].curator.username, 'coolhat');
+
+    assert.deepEqual(loadLibrary(), library);
+
+    for (const item of library) {
+      assert.deepEqual(parseCartridge(item), item);
+      assert.ok(item.proof.signature);
+    }
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
+
+test('removed starter cartridges remain removed', () => {
+  const storage = new Map();
+
+  globalThis.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value)
+  };
+
+  try {
+    const library = loadLibrary();
+
+    saveLibrary([library[1]]);
+    assert.deepEqual(loadLibrary(), [library[1]]);
+
+    saveLibrary([]);
+    assert.deepEqual(loadLibrary(), []);
+  } finally {
+    delete globalThis.localStorage;
+  }
+});
