@@ -20,6 +20,10 @@ import {
   importCartridge,
   exportCartridge
 } from './cartridges/cartridge';
+import {
+  applyTheme, loadTheme, saveTheme,
+  BUILTIN_THEMES, type Theme
+} from './themes/theme';
 import './styles.css';
 
 type InputAction = 'next' | 'previous' | 'eject' | 'latest';
@@ -243,6 +247,31 @@ function App() {
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [pauseSelection, setPauseSelection] = useState(0);
+  const [theme, setTheme] = useState(loadTheme);
+  const [appearance, setAppearance] = useState(false);
+  const [themeSelection, setThemeSelection] = useState(0);
+  const [themeError, setThemeError] = useState('');
+
+  function openAppearance() {
+    setThemeSelection(Math.max(
+      0, BUILTIN_THEMES.findIndex(t => t.id === theme.id)
+    ));
+    setThemeError('');
+    setAppearance(true);
+  }
+
+  function selectTheme(value: Theme) {
+    try {
+      saveTheme(value);
+      applyTheme(value);
+      setTheme(value);
+      setThemeError('');
+    } catch (e) {
+      setThemeError(
+        e instanceof Error ? e.message : String(e)
+      );
+    }
+  }
   const [fullscreen, setFullscreen] =
     useState(!!document.fullscreenElement);
   const [fullscreenError, setFullscreenError] = useState('');
@@ -331,6 +360,7 @@ function App() {
   function openPause() {
     if (busy) return;
     setPauseSelection(0);
+    setAppearance(false);
     setFullscreenError('');
     setPaused(true);
   }
@@ -355,12 +385,14 @@ function App() {
       setPaused(false);
     } else if (i === 1) {
       void toggleFullscreen();
-    } else if (i === 2 || i === 3) {
+    } else if (i === 2) {
+      openAppearance();
+    } else if (i === 3 || i === 4) {
       setActive(null);
       setInventory(false);
       setInventoryMode('menu');
       setPaused(false);
-      if (i === 3) setStarted(false);
+      if (i === 4) setStarted(false);
     }
   }
 
@@ -372,10 +404,28 @@ function App() {
       return;
     }
     if (paused) {
+      if (appearance) {
+        if (action === 'start') {
+          setAppearance(false);
+          setPaused(false);
+        } else if (action === 'back') {
+          setAppearance(false);
+        } else if (action === 'next') {
+          setThemeSelection(i =>
+            Math.min(BUILTIN_THEMES.length - 1, i + 1)
+          );
+        } else if (action === 'previous') {
+          setThemeSelection(i => Math.max(0, i - 1));
+        } else if (action === 'select') {
+          selectTheme(BUILTIN_THEMES[themeSelection]);
+        }
+        return;
+      }
+
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(3, i + 1));
+        setPauseSelection(i => Math.min(4, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -471,6 +521,24 @@ function App() {
         )
       ) return;
 
+      if (paused && appearance) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setAppearance(false);
+        } else if (event.key.startsWith('Arrow')) {
+          event.preventDefault();
+          handleGamepad(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight'
+              ? 'next' : 'previous'
+          );
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          selectTheme(BUILTIN_THEMES[themeSelection]);
+        }
+        return;
+      }
+
       if (paused) {
         if (event.key === 'Escape' ||
             event.key.toLowerCase() === 'p') {
@@ -536,7 +604,7 @@ function App() {
   }, [
     started, active, busy, inventory, inventoryMode,
     inventorySelection, selection, library, input,
-    paused, pauseSelection
+    paused, pauseSelection, appearance, themeSelection
   ]);
 
   async function add() {
@@ -570,9 +638,9 @@ function App() {
             aria-hidden="true"
           >
             <circle cx="60" cy="60" r="48"
-              fill="none" stroke="#35453e" />
+              fill="none" stroke="var(--ws-border)" />
             <path d="M60 8L86 34V92L60 112L34 92V34Z"
-              fill="#253c34" stroke="currentColor"
+              fill="var(--ws-surface-raised)" stroke="currentColor"
               strokeWidth="2" />
             <path d="M60 28L74 60L60 92L46 60Z"
               fill="currentColor" />
@@ -728,13 +796,13 @@ function App() {
               >
                 <path
                   d="M12 4H148V116H12Z"
-                  fill="#283d34"
+                  fill="var(--ws-surface-raised)"
                   stroke="currentColor"
                   strokeWidth="2"
                 />
                 <rect
                   x="24" y="16" width="112" height="70"
-                  fill="#101814"
+                  fill="var(--ws-background)"
                 />
                 <text
                   x="80" y="63"
@@ -749,7 +817,7 @@ function App() {
                     y="98"
                     width="8"
                     height="18"
-                    fill="#ad9c6c"
+                    fill="var(--ws-warning)"
                   />
                 ))}
               </svg>
@@ -828,15 +896,65 @@ function App() {
         aria-labelledby="pause-heading"
         onCancel={event => {
           event.preventDefault();
-          setPaused(false);
+          if (appearance) setAppearance(false);
+          else setPaused(false);
         }}
       >
-        <h2 id="pause-heading">Paused</h2>
+        <h2 id="pause-heading">
+          {appearance ? 'Appearance' : 'Paused'}
+        </h2>
+
+        {appearance ? (
+          <div className="appearance-menu">
+            {BUILTIN_THEMES.map((item, i) => (
+              <button
+                key={item.id}
+                className={
+                  'theme-item' +
+                  (themeSelection === i ? ' selected' : '')
+                }
+                onFocus={() => setThemeSelection(i)}
+                onClick={() => selectTheme(item)}
+              >
+                <span className="theme-name">
+                  {item.name}
+                  {theme.id === item.id && ' ✓'}
+                </span>
+
+                <span className="theme-swatches">
+                  {[
+                    item.palette.background,
+                    item.palette.surface,
+                    item.palette.primary,
+                    item.palette.text
+                  ].map((color, index) => (
+                    <span
+                      key={index}
+                      style={{ backgroundColor: color }}
+                    />
+                  ))}
+                </span>
+              </button>
+            ))}
+
+            {themeError && <p role="alert">{themeError}</p>}
+
+            <button onClick={() => setAppearance(false)}>
+              Back
+            </button>
+
+            <small>
+              D-pad Navigate · ✕ Apply · ○ Back
+            </small>
+          </div>
+        ) : (
+          <>
 
         <div className="pause-actions">
           {[
             'Resume',
             fullscreen ? 'Exit fullscreen' : 'Enter fullscreen',
+            'Appearance',
             'Return to Atlas',
             'Return to title'
           ].map((label, i) => (
@@ -864,10 +982,14 @@ function App() {
             ? 'D-pad Navigate · ✕ Select · ○ Resume'
             : 'Arrow keys · Enter · Escape'}
         </small>
+          </>
+        )}
       </dialog>
     </main>
   );
 }
+
+applyTheme(loadTheme());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode><App /></StrictMode>

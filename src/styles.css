@@ -1,8 +1,18 @@
 :root {
+  --ws-background: #101014;
+  --ws-surface: #19251F;
+  --ws-surface-raised: #24342D;
+  --ws-text: #DCE7CF;
+  --ws-text-muted: #929F98;
+  --ws-primary: #A4D8BB;
+  --ws-border: #63786B;
+  --ws-focus: #A4D8BB;
+  --ws-error: #DF6677;
+  --ws-warning: #AD9C6C;
   color-scheme: dark;
   font-family: system-ui, sans-serif;
-  background: #101014;
-  color: #dddde5;
+  background: var(--ws-background);
+  color: var(--ws-text);
 }
 
 * { box-sizing: border-box; }
@@ -23,7 +33,7 @@ header, .hud, .controls, .slot {
 }
 
 header {
-  border-bottom: 2px solid #484452;
+  border-bottom: 2px solid var(--ws-border);
   margin-bottom: 24px;
 }
 
@@ -34,13 +44,13 @@ header, h2, .hud, footer, button {
 h1 {
   font-size: 24px;
   letter-spacing: 4px;
-  color: #c7b4ec;
+  color: var(--ws-primary);
 }
 
 h2 { font-size: 16px; }
 
 header span, footer, small, .metadata {
-  color: #92929f;
+  color: var(--ws-text-muted);
 }
 
 .library {
@@ -49,8 +59,8 @@ header span, footer, small, .metadata {
 }
 
 button, textarea {
-  border: 2px solid #484452;
-  background: #202027;
+  border: 2px solid var(--ws-border);
+  background: var(--ws-surface);
   color: inherit;
   padding: 14px;
   font-size: 14px;
@@ -59,9 +69,9 @@ button, textarea {
 button { cursor: pointer; }
 
 button:hover, button:focus-visible {
-  border-color: #c7b4ec;
+  border-color: var(--ws-primary);
   outline: none;
-  background: #302a40;
+  background: var(--ws-surface-raised);
 }
 
 button:disabled {
@@ -74,7 +84,7 @@ button:disabled {
   display: grid;
   text-align: left;
   gap: 6px;
-  border-left: 6px solid #a894d1;
+  border-left: 6px solid var(--ws-primary);
 }
 
 textarea {
@@ -86,12 +96,12 @@ textarea {
 .hud {
   padding: 14px 0;
   font-size: 12px;
-  color: #c7b4ec;
+  color: var(--ws-primary);
 }
 
 .cast, .empty {
-  background: #1b1b22;
-  border: 2px solid #81739f;
+  background: var(--ws-surface);
+  border: 2px solid var(--ws-border);
   min-height: 280px;
   padding: 24px;
   margin-bottom: 16px;
@@ -99,7 +109,7 @@ textarea {
 
 .author {
   font-weight: 700;
-  color: #c7b4ec;
+  color: var(--ws-primary);
 }
 
 .metadata {
@@ -123,8 +133,8 @@ footer {
 
 /* Waystone controller focus */
 .cartridge.is-selected {
-  border-color: #a4d8bb;
-  background: #24342d;
+  border-color: var(--ws-primary);
+  background: var(--ws-surface-raised);
 }
 
 .controller-status {
@@ -132,7 +142,7 @@ footer {
 }
 
 .gamepad-hints {
-  color: #a4d8bb;
+  color: var(--ws-primary);
   font: 13px monospace;
   text-align: center;
   margin-top: 24px;
@@ -146,7 +156,7 @@ footer {
   position: relative;
   padding: 32px;
   background: radial-gradient(
-    ellipse at center, #19251f 0%, #101014 70%
+    ellipse at center, var(--ws-surface) 0%, var(--ws-background) 70%
   );
 }
 
@@ -159,33 +169,33 @@ footer {
 
 .waystone-mark {
   width: 120px;
-  color: #a4d8bb;
+  color: var(--ws-primary);
 }
 
 .title-content h1 {
   font-size: clamp(36px, 9vw, 72px);
   letter-spacing: normal;
-  color: #dce7cf;
+  color: var(--ws-text);
   margin: 0;
 }
 
 .title-content p {
   margin: 0 0 18px;
-  color: #a4b4aa;
+  color: var(--ws-text-muted);
 }
 
 .start-button {
   min-width: 180px;
-  border-color: #a4d8bb;
-  color: #a4d8bb;
-  background: #19251f;
+  border-color: var(--ws-primary);
+  color: var(--ws-primary);
+  background: var(--ws-surface);
   font-size: 18px;
 }
 
 .title-status {
   position: absolute;
   bottom: 24px;
-  color: #929f98;
+  color: var(--ws-text-muted);
   font: 12px monospace;
 }
 
@@ -199,7 +209,7 @@ footer {
 .atlas-position {
   display: flex;
   justify-content: space-between;
-  color: #929f98;
+  color: var(--ws-text-muted);
   font: 12px monospace;
 }
 
@@ -216,14 +226,14 @@ footer {
   gap: 18px;
   padding: 32px 16px;
   min-height: 320px;
-  border-color: #63786b;
-  background: #19251f;
-  color: #a4d8bb;
+  border-color: var(--ws-border);
+  background: var(--ws-surface);
+  color: var(--ws-primary);
 }
 
 .atlas-cartridge strong {
   font-size: clamp(20px, 4vw, 28px);
-  color: #dce7cf;
+  color: var(--ws-text);
   overflow-wrap: anywhere;
 }
 
@@ -234,7 +244,7 @@ footer {
 .atlas-enter {
   margin-top: 8px;
   padding: 10px 20px;
-  border: 1px solid #63786b;
+  border: 1px solid var(--ws-border);
 }
 
 .atlas-arrow {
@@ -255,17 +265,17 @@ footer {
   height: 12px;
   padding: 0;
   border-radius: 50%;
-  background: #41494a;
+  background: var(--ws-border);
   border: 1px solid transparent;
 }
 
 .atlas-dot.selected {
-  background: #a4d8bb;
+  background: var(--ws-primary);
 }
 
 /* Cartridge inventory */
 .inventory-world {
-  color: #929f98;
+  color: var(--ws-text-muted);
   font: 13px monospace;
 }
 
@@ -281,19 +291,19 @@ footer {
 }
 
 .inventory-item.selected {
-  color: #a4d8bb;
-  border-color: #a4d8bb;
-  background: #24342d;
+  color: var(--ws-primary);
+  border-color: var(--ws-primary);
+  background: var(--ws-surface-raised);
 }
 
 .inventory-open {
   justify-self: center;
   min-width: 180px;
-  color: #a4d8bb;
+  color: var(--ws-primary);
 }
 
 .inventory-confirm {
-  border: 1px solid #81739f;
+  border: 1px solid var(--ws-border);
   padding: 20px;
 }
 
@@ -304,9 +314,9 @@ footer {
 }
 
 .newer-posts {
-  color: #a4d8bb;
-  border-color: #63786b;
-  background: #19251f;
+  color: var(--ws-primary);
+  border-color: var(--ws-border);
+  background: var(--ws-surface);
   padding: 6px 10px;
   font-size: 12px;
 }
@@ -321,13 +331,13 @@ footer {
   width: min(420px, calc(100% - 32px));
   max-height: calc(100dvh - 32px);
   padding: 32px;
-  background: #101418;
-  color: #dce7cf;
-  border: 2px solid #63786b;
+  background: var(--ws-background);
+  color: var(--ws-text);
+  border: 2px solid var(--ws-border);
 }
 
 .pause-menu::backdrop {
-  background: rgba(5, 8, 7, .86);
+  background: color-mix(in srgb, var(--ws-background) 86%, transparent);
 }
 
 .pause-menu h2 {
@@ -347,9 +357,9 @@ footer {
 }
 
 .pause-item.selected {
-  background: #24342d;
-  color: #a4d8bb;
-  border-color: #a4d8bb;
+  background: var(--ws-surface-raised);
+  color: var(--ws-primary);
+  border-color: var(--ws-primary);
 }
 
 .pause-menu small {
@@ -360,4 +370,48 @@ footer {
 
 :fullscreen .console {
   min-height: 100dvh;
+}
+
+button:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 3px;
+}
+
+[role="alert"] {
+  color: var(--ws-error);
+}
+
+/* Appearance menu */
+.appearance-menu {
+  display: grid;
+  gap: 12px;
+}
+
+.theme-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px;
+}
+
+.theme-item.selected {
+  border-color: var(--ws-focus);
+  background: var(--ws-surface-raised);
+}
+
+.theme-name {
+  font-weight: 700;
+}
+
+.theme-swatches {
+  display: flex;
+  gap: 4px;
+}
+
+.theme-swatches span {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--ws-border);
 }

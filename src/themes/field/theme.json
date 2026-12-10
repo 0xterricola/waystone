@@ -1,0 +1,20 @@
+{
+  "format": "waystone-theme",
+  "version": 1,
+  "id": "terricola.field",
+  "name": "Field",
+  "author": "terricola",
+  "mode": "dark",
+  "palette": {
+    "background": "#060B15",
+    "surface": "#101D2E",
+    "surfaceRaised": "#13243B",
+    "text": "#E6F3FA",
+    "textMuted": "#879CB6",
+    "primary": "#52D2F1",
+    "border": "#426887",
+    "focus": "#52D2F1",
+    "error": "#F281A0",
+    "warning": "#F2CB85"
+  }
+}

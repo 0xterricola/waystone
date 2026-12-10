@@ -1,0 +1,20 @@
+{
+  "format": "waystone-theme",
+  "version": 1,
+  "id": "terricola.waystone",
+  "name": "Waystone",
+  "author": "terricola",
+  "mode": "dark",
+  "palette": {
+    "background": "#101014",
+    "surface": "#19251F",
+    "surfaceRaised": "#24342D",
+    "text": "#DCE7CF",
+    "textMuted": "#929F98",
+    "primary": "#A4D8BB",
+    "border": "#63786B",
+    "focus": "#A4D8BB",
+    "error": "#DF6677",
+    "warning": "#AD9C6C"
+  }
+}
