@@ -1,9 +1,10 @@
-export type Sound =
-  | 'navigate'
-  | 'select'
-  | 'back'
-  | 'enter'
-  | 'pause';
+import {
+  resolveAudioPalette,
+  type Sound,
+  type AudioPalette
+} from '../audio/palettes';
+
+export type { Sound } from '../audio/palettes';
 
 const STORAGE_KEY = 'waystone:audio:v1';
 
@@ -44,13 +45,33 @@ export async function unlockAudio() {
   }
 }
 
-const tones: Record<Sound, number[]> = {
-  navigate: [440],
-  select: [523.25, 659.25],
-  back: [659.25, 392],
-  enter: [392, 523.25, 659.25, 783.99],
-  pause: [330, 440]
-};
+const PALETTE_KEY = 'waystone:audio-palette:v1';
+
+let palette = resolveAudioPalette('waystone');
+
+try {
+  palette = resolveAudioPalette(
+    localStorage.getItem(PALETTE_KEY) ?? 'waystone'
+  );
+} catch {
+  // Retain the default palette.
+}
+
+export function getAudioPalette(): AudioPalette {
+  return palette;
+}
+
+export function setAudioPalette(id: string): AudioPalette {
+  palette = resolveAudioPalette(id);
+
+  try {
+    localStorage.setItem(PALETTE_KEY, palette.id);
+  } catch {
+    // Retain the session preference.
+  }
+
+  return palette;
+}
 
 let lastSound = -Infinity;
 
@@ -68,19 +89,21 @@ export function playSound(sound: Sound) {
   lastSound = now;
 
   try {
-    tones[sound].forEach((frequency, i) => {
+    const effect = palette.effects[sound];
+
+    effect.notes.forEach((frequency, i) => {
       const oscillator = ctx.createOscillator();
       const gain = ctx.createGain();
 
-      const start = now + i * 0.065;
-      const end = start + 0.075;
+      const start = now + i * effect.spacing;
+      const end = start + effect.duration;
 
-      oscillator.type = 'triangle';
+      oscillator.type = effect.waveform;
       oscillator.frequency.value = frequency;
 
       gain.gain.setValueAtTime(0.0001, start);
       gain.gain.exponentialRampToValueAtTime(
-        0.035, start + 0.006
+        effect.gain, start + effect.attack
       );
       gain.gain.exponentialRampToValueAtTime(
         0.0001, end
