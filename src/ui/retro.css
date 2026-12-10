@@ -763,3 +763,52 @@ a.attachment-card:focus-visible,
     flex-basis: 84%;
   }
 }
+
+/* Character exploration */
+.character-profile {
+  display: grid;
+  gap: 20px;
+}
+
+.character-profile .portrait {
+  width: 96px;
+  height: 96px;
+}
+
+.character-biography {
+  border-top: 1px solid var(--ws-border);
+  padding-top: 20px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.character-return {
+  width: 100%;
+}
+
+/* Character interaction menu */
+.interaction-menu {
+  display: grid;
+  align-content: center;
+  gap: 12px;
+}
+
+.interaction-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 16px;
+}
+
+.interaction-option.selected {
+  border-color: var(--ws-primary);
+  background: var(--ws-surface-raised);
+  color: var(--ws-primary);
+}
+
+.interaction-option small {
+  color: var(--ws-text-muted);
+}

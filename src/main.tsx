@@ -1,3 +1,4 @@
+import { CharacterProfile } from './ui/CharacterProfile';
 import { useReplies } from './reader/useReplies';
 import {
   collectArrivals, reconcileUnread
@@ -197,6 +198,12 @@ function Reader({
   const [repliesError, setRepliesError] = useState(false);
 
   const reply = replies[replyIndex];
+
+  const [interactionOpen, setInteractionOpen] = useState(false);
+  const [interactionSelection, setInteractionSelection] = useState(0);
+  const [character, setCharacter] = useState<Cast | null>(null);
+
+  const interactionTarget = conversation ? reply : cast;
   const branchPreview = useReplies(reply);
   const branchCount = branchPreview.result?.replies.length ?? 0;
 
@@ -331,14 +338,79 @@ function Reader({
     initializing, history.loading
   ]);
 
+  const interactionOptions = [
+    'View character',
+    'Explore conversation',
+    'Return'
+  ];
+
+  const conversationAvailable =
+    conversation ? canDescend : canExplore;
+
+  function selectInteraction(selection: number) {
+    if (!interactionTarget) return;
+
+    if (selection === 0) {
+      setCharacter(interactionTarget);
+      setInteractionOpen(false);
+    } else if (selection === 1) {
+      if (!conversationAvailable) return;
+      setInteractionOpen(false);
+
+      if (conversation) {
+        descendConversation();
+      } else {
+        openConversation();
+      }
+    } else {
+      setInteractionOpen(false);
+    }
+  }
+
   function dispatch(action: InputAction) {
     if (paused) return;
+
+    if (character) {
+      if (action === 'eject') {
+        setCharacter(null);
+      }
+      return;
+    }
+
+    if (interactionOpen) {
+      if (action === 'eject') {
+        setInteractionOpen(false);
+      } else if (action === 'explore') {
+        selectInteraction(interactionSelection);
+      } else if (action === 'next' || action === 'previous') {
+        const available = conversationAvailable
+          ? [0, 1, 2]
+          : [0, 2];
+
+        setInteractionSelection(current => {
+          const index = available.indexOf(current);
+          const offset = action === 'next' ? 1 : -1;
+          return available[
+            Math.max(0, Math.min(
+              available.length - 1, index + offset
+            ))
+          ];
+        });
+      }
+      return;
+    }
+
+    if (action === 'explore') {
+      if (!interactionTarget) return;
+
+      setInteractionSelection(0);
+      setInteractionOpen(true);
+      return;
+    }
 
     if (conversation) {
       if (action === 'eject') {
         closeConversation();
-      } else if (action === 'explore') {
-        descendConversation();
       } else if (action === 'next') {
         setReplyIndex(i =>
           Math.min(Math.max(0, replies.length - 1), i + 1)
@@ -349,10 +421,6 @@ function Reader({
       return;
     }
 
-    if (action === 'explore') {
-      openConversation();
-      return;
-    }
     if (action === 'eject') {
       onEject();
       return;
@@ -426,8 +494,59 @@ function Reader({
     shown, index, onEject, paused,
     conversation, replies, replyIndex,
     conversationPath, feedAnchor,
-    branchPreview, replyPreview
+    branchPreview, replyPreview,
+    character, interactionOpen, interactionSelection
   ]);
+
+  if (character) {
+    return (
+      <CharacterProfile
+        key={`${character.network}:${character.fid}`}
+        cast={character}
+        onReturn={() => setCharacter(null)}
+      />
+    );
+  }
+
+  if (interactionOpen) {
+    return (
+      <section className="cast interaction-menu">
+        <small className="conversation-label">
+          INTERACT
+        </small>
+
+        {interactionOptions.map((option, i) => (
+          <button
+            key={option}
+            className={
+              i === interactionSelection
+                ? 'interaction-option selected'
+                : 'interaction-option'
+            }
+            disabled={i === 1 && !conversationAvailable}
+            onClick={() => selectInteraction(i)}
+          >
+            <span>
+              {i === interactionSelection ? '◆' : '◇'}
+              {' '}{option}
+            </span>
+
+            {i === 1 && (
+              <small>
+                {conversationAvailable
+                  ? `${conversation ? branchCount : replyCount} replies`
+                  : 'Unavailable'}
+              </small>
+            )}
+          </button>
+        ))}
+
+        <p className="gamepad-hints">
+          D-pad Navigate · ✕ Select · ○ Cancel
+        </p>
+      </section>
+    );
+  }
 
   if (conversation) {
     return (
@@ -516,7 +635,7 @@ function Reader({
 
         <button
           className="explore-conversation"
-          disabled={!canDescend}
+          disabled={!reply}
           onClick={() => dispatch('explore')}
         >
           {conversationPath.length >= 16
@@ -591,7 +710,7 @@ function Reader({
 
       <button
         className="explore-conversation"
-        disabled={!canExplore}
+        disabled={!cast}
         onClick={() => dispatch('explore')}
       >
         {replyPreview.status === 'loading'
