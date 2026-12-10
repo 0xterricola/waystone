@@ -157,6 +157,26 @@ export function useGamepad(
         return;
       }
 
+      const verticalDpad =
+        Number(pressed(13)) - Number(pressed(12));
+
+      const horizontalInput =
+        pressed(14) || pressed(15) ||
+        pressed(4) || pressed(5);
+
+      if (
+        verticalDpad !== 0 &&
+        !horizontalInput
+      ) {
+        if (scrollCallback.current?.(
+          verticalDpad * elapsed * 0.7
+        )) {
+          direction = 0;
+          repeatAt = 0;
+          return;
+        }
+      }
+
       if (
         !forward && !backward &&
         stick !== 0
