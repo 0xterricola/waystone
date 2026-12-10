@@ -1,3 +1,4 @@
+import { DialogueText } from './ui/DialogueText';
 import { Attachments } from './ui/Attachments';
 import { AUDIO_PALETTES } from './audio/palettes';
 import {
@@ -85,9 +86,7 @@ function Post({ cast }: { cast: Cast }) {
         </div>
       </div>
 
-      <div className="dialogue-text">
-        <p>{cast.text}</p>
-      </div>
+      <DialogueText text={cast.text} />
 
       <Attachments embeds={cast.embeds} />
     </article>
@@ -149,6 +148,15 @@ function Reader({
       );
 
   const cast = shown[index];
+
+  useEffect(() => {
+    if (cast?.hash) {
+      window.scrollTo({
+        top: 0,
+        behavior: 'instant'
+      });
+    }
+  }, [cast?.hash]);
 
   useEffect(() => {
     const liveHashes = new Set(feed.casts.map(c => c.hash));

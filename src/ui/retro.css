@@ -481,3 +481,61 @@ a.attachment-card:focus-visible,
   outline: 2px solid var(--ws-focus);
   outline-offset: 3px;
 }
+
+/* Adaptive reading experience */
+.dialogue-text {
+  min-height: 140px;
+  padding: 12px 0;
+}
+
+.dialogue-text p {
+  margin: 12px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dialogue-short {
+  display: flex;
+  align-items: center;
+}
+
+.dialogue-short p {
+  font-size: clamp(20px, 3.5vw, 28px);
+  line-height: 1.6;
+}
+
+.dialogue-long p {
+  font-size: clamp(17px, 2.5vw, 21px);
+  line-height: 1.75;
+}
+
+.dialogue-extended p {
+  font-size: clamp(16px, 2.3vw, 20px);
+  line-height: 1.8;
+}
+
+.dialogue-text a {
+  color: var(--ws-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.dialogue-text a:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 3px;
+}
+
+.cast:not(:has(.dialogue-text)) {
+  min-height: 0;
+}
+
+@media (max-width: 480px) {
+  .cast {
+    padding: 18px;
+  }
+
+  .dialogue-text {
+    min-height: 100px;
+  }
+}
