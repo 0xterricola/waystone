@@ -5,6 +5,8 @@ import type {
   WalletProvider
 } from '../auth/hypersnap';
 
+type ConnectionMode = 'browser' | 'walletconnect';
+
 export function HypersnapSignIn({
   audience,
   onComplete
@@ -14,6 +16,9 @@ export function HypersnapSignIn({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [qr, setQr] = useState('');
+  const [mode, setMode] =
+    useState<ConnectionMode>('walletconnect');
 
   const pending = useRef<AbortController | null>(null);
 
@@ -27,41 +32,79 @@ export function HypersnapSignIn({
   async function connect() {
     if (pending.current) return;
 
-    const provider = (
-      window as Window & {
-        ethereum?: WalletProvider;
-      }
-    ).ethereum;
-
-    if (!provider ||
-        typeof provider.request !== 'function') {
-      setError('No browser wallet detected.');
-      return;
-    }
-
     const controller = new AbortController();
     pending.current = controller;
 
+    const signal = controller.signal;
+
     setBusy(true);
     setError('');
+    setQr('');
 
     try {
-      const { signInHypersnap } =
-        await import('../auth/hypersnap');
+      let session: HypersnapSession;
 
-      controller.signal.throwIfAborted();
+      if (mode === 'walletconnect') {
+        const [auth, qrCode] = await Promise.all([
+          import('../auth/walletConnect'),
+          import('qrcode')
+        ]);
 
-      const session = await signInHypersnap(
-        provider,
-        audience,
-        controller.signal
-      );
+        signal.throwIfAborted();
 
-      controller.signal.throwIfAborted();
+        session = await auth.signInWithWalletConnect(
+          audience,
+          signal,
+          uri => {
+            void qrCode.default.toDataURL(uri, {
+              width: 240,
+              margin: 2,
+              errorCorrectionLevel: 'M'
+            }).then(image => {
+              if (!signal.aborted &&
+                  pending.current === controller) {
+                setQr(image);
+              }
+            }).catch(() => {
+              if (!signal.aborted) {
+                setError('Could not generate pairing QR.');
+                controller.abort();
+              }
+            });
+          }
+        );
 
+      } else {
+        const provider = (
+          window as Window & {
+            ethereum?: WalletProvider;
+          }
+        ).ethereum;
+
+        if (!provider ||
+            typeof provider.request !== 'function') {
+          throw new Error('No browser wallet detected.');
+        }
+
+        const { signInHypersnap } =
+          await import('../auth/hypersnap');
+
+        signal.throwIfAborted();
+
+        session = await signInHypersnap(
+          provider,
+          audience,
+          signal
+        );
+      }
+
+      signal.throwIfAborted();
+
+      setQr('');
       onComplete(session);
+
     } catch (e) {
-      if (!controller.signal.aborted) {
+      if (!signal.aborted) {
         setError(
           e instanceof Error
             ? e.message
@@ -71,10 +114,8 @@ export function HypersnapSignIn({
     } finally {
       if (pending.current === controller) {
         pending.current = null;
-
-        if (!controller.signal.aborted) {
-          setBusy(false);
-        }
+        setBusy(false);
+        setQr('');
       }
     }
   }
@@ -83,22 +124,45 @@ export function HypersnapSignIn({
     <section className="player-signin">
       <h2>HYPERSNAP SIGN IN</h2>
 
-      <p>
-        Connect the wallet that owns your
-        Hypersnap account.
-      </p>
+      {!busy && (
+        <>
+          <button onClick={() => setMode(current =>
+            current === 'walletconnect'
+              ? 'browser'
+              : 'walletconnect'
+          )}>
+            Method: {
+              mode === 'walletconnect'
+                ? 'Mobile wallet (QR)'
+                : 'Browser wallet'
+            }
+          </button>
 
-      <button
-        disabled={busy}
-        onClick={() => void connect()}
-      >
-        {busy ? 'Authenticating...' : 'Connect wallet'}
-      </button>
+          <button
+            data-auth-primary
+            onClick={() => void connect()}
+          >
+            Connect wallet
+          </button>
+        </>
+      )}
+
+      {busy && qr && (
+        <>
+          <p>Scan with your wallet app.</p>
+          <img
+            className="player-signin-qr"
+            src={qr}
+            alt="WalletConnect pairing QR code"
+          />
+        </>
+      )}
 
       {busy && (
         <small role="status">
-          Approve in your wallet.
-          Registry verification may take a moment.
+          {qr
+            ? 'Connect and approve in your wallet.'
+            : 'Preparing wallet authentication...'}
         </small>
       )}
 

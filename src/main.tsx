@@ -1046,10 +1046,15 @@ function App() {
 
   function selectPlayerAction() {
     if (signingIn) {
-      pauseMenu.current
-        ?.querySelector<HTMLButtonElement>(
+      const dialog = pauseMenu.current;
+      const button =
+        dialog?.querySelector<HTMLButtonElement>(
+          '[data-auth-primary]:not(:disabled)'
+        ) ??
+        dialog?.querySelector<HTMLButtonElement>(
           '.player-signin button:not(:disabled)'
-        )?.click();
+        );
+      button?.click();
       return;
     }
 
