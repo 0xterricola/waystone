@@ -2321,7 +2321,11 @@ function App() {
 
                 <small>
                   {playerSession
-                    ? 'Verified identity'
+                    ? (
+                        playerSession.identity.network === 'hypersnap'
+                          ? 'Wallet verified · Node-attested account'
+                          : 'Farcaster authenticated'
+                      )
                     : 'Exploring anonymously'}
                 </small>
 
