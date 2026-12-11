@@ -110,3 +110,97 @@ export function requireRegistryAgreement(
 
   return { ...first };
 }
+
+const AUTH_NODES = [
+  'https://haatz.quilibrium.com',
+  'https://hypersnap.imgnai.com'
+] as const;
+
+async function lookupCustody(
+  node: string,
+  kind: RegistryKind,
+  address: string,
+  signal: AbortSignal
+): Promise<CustodyRecord | null> {
+  signal.throwIfAborted();
+
+  const path = kind === 'legacy'
+    ? `/v1/onChainIdRegistryEventByAddress?address=${address}`
+    : `/v1/nativeAccount?custody=${address}`;
+
+  const response = await fetch(node + path, {
+    signal,
+    redirect: 'error',
+    credentials: 'omit',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer'
+  });
+
+  const payload: unknown = await response.json();
+
+  if (response.status === 400) {
+    const data = object(payload);
+
+    const expected = kind === 'legacy'
+      ? 'no id-registry event for address'
+      : 'native account not found';
+
+    if (
+      typeof data.error_detail === 'string' &&
+      data.error_detail.startsWith(
+        `status: NotFound, message: "${expected}"`
+      )
+    ) {
+      return null;
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error('Hypersnap registry unavailable');
+  }
+
+  return parseCustodyRecord(kind, payload, address);
+}
+
+export async function resolveHypersnapCustody(
+  address: string,
+  signal: AbortSignal
+): Promise<CustodyRecord> {
+  const custody = normalizeAddress(address);
+
+  const requestSignal = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(45000)
+  ]);
+
+  const records = await Promise.all(
+    AUTH_NODES.map(async node => {
+      const [legacy, native] = await Promise.all([
+        lookupCustody(
+          node, 'legacy', custody, requestSignal
+        ),
+        lookupCustody(
+          node, 'native', custody, requestSignal
+        )
+      ]);
+
+      if (legacy && native) {
+        throw new Error('Ambiguous Hypersnap ownership');
+      }
+
+      return legacy ?? native;
+    })
+  );
+
+  requestSignal.throwIfAborted();
+
+  if (records.every(record => record === null)) {
+    throw new Error('No Hypersnap account found');
+  }
+
+  const found = records.filter(
+    (record): record is CustodyRecord => record !== null
+  );
+
+  return requireRegistryAgreement(found);
+}
