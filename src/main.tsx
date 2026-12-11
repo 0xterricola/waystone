@@ -1,4 +1,6 @@
 import { FarcasterSignIn } from './ui/FarcasterSignIn';
+import { HypersnapSignIn } from './ui/HypersnapSignIn';
+import type { HypersnapSession } from './auth/hypersnap';
 import type { FarcasterSession } from './auth/farcaster';
 import { useCallback as useAuthCallback } from 'react';
 
@@ -997,14 +999,16 @@ function App() {
   const [paused, setPaused] = useState(false);
 
   const [playerOpen, setPlayerOpen] = useState(false);
-  const [signingIn, setSigningIn] = useState(false);
+  const [signingIn, setSigningIn] =
+    useState<'farcaster' | 'hypersnap' | null>(null);
+  const [playerSelection, setPlayerSelection] = useState(0);
   const [playerSession, setPlayerSession] =
-    useState<FarcasterSession | null>(null);
+    useState<FarcasterSession | HypersnapSession | null>(null);
 
   const completeSignIn = useAuthCallback(
-    (session: FarcasterSession) => {
+    (session: FarcasterSession | HypersnapSession) => {
       setPlayerSession(session);
-      setSigningIn(false);
+      setSigningIn(null);
     },
     []
   );
@@ -1036,17 +1040,26 @@ function App() {
   }, [playerSession]);
 
   function playerBack() {
-    if (signingIn) setSigningIn(false);
+    if (signingIn) setSigningIn(null);
     else setPlayerOpen(false);
   }
 
   function selectPlayerAction() {
-    if (signingIn) return;
+    if (signingIn) {
+      pauseMenu.current
+        ?.querySelector<HTMLButtonElement>(
+          '.player-signin button:not(:disabled)'
+        )?.click();
+      return;
+    }
 
     if (playerSession) {
       setPlayerSession(null);
+      setPlayerSelection(0);
     } else {
-      setSigningIn(true);
+      setSigningIn(
+        playerSelection === 0 ? 'farcaster' : 'hypersnap'
+      );
     }
   }
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -1305,7 +1318,7 @@ function App() {
   function openPause() {
     if (busy) return;
     setPlayerOpen(false);
-    setSigningIn(false);
+    setSigningIn(null);
     setControlsOpen(false);
     setPauseSelection(0);
     setAudioOpen(false);
@@ -1331,8 +1344,9 @@ function App() {
 
   function selectPauseAction(i: number) {
     if (i === 9) {
+      setPlayerSelection(0);
       setPlayerOpen(true);
-      setSigningIn(false);
+      setSigningIn(null);
       return;
     }
 
@@ -1405,11 +1419,17 @@ function App() {
     if (paused) {
       if (playerOpen) {
         if (action === 'start') {
-          setSigningIn(false);
+          setSigningIn(null);
           setPlayerOpen(false);
           setPaused(false);
         } else if (action === 'back') {
           playerBack();
+        } else if (!signingIn && !playerSession &&
+                   action === 'next') {
+          setPlayerSelection(1);
+        } else if (!signingIn && !playerSession &&
+                   action === 'previous') {
+          setPlayerSelection(0);
         } else if (action === 'select') {
           selectPlayerAction();
         }
@@ -1604,16 +1624,27 @@ function App() {
           playerBack();
         } else if (event.key.toLowerCase() === 'm') {
           event.preventDefault();
-          setSigningIn(false);
+          setSigningIn(null);
           setPlayerOpen(false);
           setPaused(false);
         } else if (
-          event.key === 'Enter' &&
-          !(target instanceof HTMLButtonElement) &&
-          !(target instanceof HTMLAnchorElement)
+          !signingIn && !playerSession &&
+          event.key.startsWith('Arrow')
         ) {
           event.preventDefault();
-          selectPlayerAction();
+          setPlayerSelection(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight' ? 1 : 0
+          );
+        } else if (
+          event.key === 'Enter' &&
+          !(target instanceof HTMLAnchorElement)
+        ) {
+          if (!signingIn ||
+              !(target instanceof HTMLButtonElement)) {
+            event.preventDefault();
+            selectPlayerAction();
+          }
         }
         return;
       }
@@ -1786,7 +1817,7 @@ function App() {
     exchange, exchangeIndex, catalog,
     paused, pauseSelection, appearance, themeSelection,
     controlsOpen,
-    playerOpen, signingIn, playerSession,
+    playerOpen, signingIn, playerSession, playerSelection,
     audioOpen, audioSelection,
     themeMode, themeInput, customThemes, theme
   ]);
@@ -2234,7 +2265,15 @@ function App() {
 
         {playerOpen ? (
           <section className="player-profile">
-            {signingIn ? (
+            {signingIn === 'hypersnap' ? (
+              <HypersnapSignIn
+                audience={new URL(
+                  import.meta.env.BASE_URL,
+                  window.location.origin
+                ).href}
+                onComplete={completeSignIn}
+              />
+            ) : signingIn === 'farcaster' ? (
               <FarcasterSignIn
                 audience={new URL(
                   import.meta.env.BASE_URL,
@@ -2246,7 +2285,10 @@ function App() {
               <>
                 <h3>
                   {playerSession
-                    ? `Farcaster #${playerSession.identity.fid}`
+                    ? `${
+                        playerSession.identity.network === 'farcaster'
+                          ? 'Farcaster' : 'Hypersnap'
+                      } #${playerSession.identity.fid}`
                     : 'Guest player'}
                 </h3>
 
@@ -2256,14 +2298,37 @@ function App() {
                     : 'Exploring anonymously'}
                 </small>
 
-                <button
-                  className="pause-item selected"
-                  onClick={selectPlayerAction}
-                >
-                  {playerSession
-                    ? 'Sign out'
-                    : 'Sign in with Farcaster'}
-                </button>
+                {playerSession ? (
+                  <button
+                    className="pause-item selected"
+                    onClick={selectPlayerAction}
+                  >
+                    Sign out
+                  </button>
+                ) : (
+                  (['farcaster', 'hypersnap'] as const).map(
+                    (network, i) => (
+                      <button
+                        key={network}
+                        className={
+                          'pause-item' +
+                          (playerSelection === i ? ' selected' : '')
+                        }
+                        onFocus={() => setPlayerSelection(i)}
+                        onClick={() => {
+                          setPlayerSelection(i);
+                          setSigningIn(network);
+                        }}
+                      >
+                        {playerSelection === i ? '▸ ' : ''}
+                        Sign in with {
+                          network === 'farcaster'
+                            ? 'Farcaster' : 'Hypersnap'
+                        }
+                      </button>
+                    )
+                  )
+                )}
 
                 <p>Mode: Read-only</p>
                 <p>Presence: Invisible</p>
