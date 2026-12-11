@@ -1,14 +1,6 @@
+import { EphemeralStorage } from './ephemeralStorage';
+import { abortable } from './abortable';
 import { WALLETCONNECT_OPTIONS } from './walletConnectConfig';
-
-export async function createWalletConnectProvider() {
-  const { UniversalProvider } =
-    await import('@walletconnect/universal-provider');
-
-  return UniversalProvider.init({
-    projectId: WALLETCONNECT_OPTIONS.projectId,
-    metadata: WALLETCONNECT_OPTIONS.metadata
-  });
-}
 
 import {
   signInHypersnap,
@@ -16,7 +8,81 @@ import {
   type WalletProvider
 } from './hypersnap';
 
+export async function createWalletConnectProvider(
+  storage = new EphemeralStorage()
+) {
+  const { UniversalProvider } =
+    await import('@walletconnect/universal-provider');
+
+  return UniversalProvider.init({
+    projectId: WALLETCONNECT_OPTIONS.projectId,
+    metadata: WALLETCONNECT_OPTIONS.metadata,
+    storage,
+    customStoragePrefix: `waystone-${crypto.randomUUID()}`,
+    telemetryEnabled: false
+  });
+}
+
+type Provider = Awaited<
+  ReturnType<typeof createWalletConnectProvider>
+>;
+
+const LOGIN_TIMEOUT = 5 * 60_000;
+const CLEANUP_TIMEOUT = 5_000;
+
 let pairingActive = false;
+
+async function boundedCleanup(
+  operation: () => Promise<unknown>
+): Promise<void> {
+  await abortable(
+    Promise.resolve().then(operation),
+    AbortSignal.timeout(CLEANUP_TIMEOUT)
+  );
+}
+
+async function disposeProvider(
+  provider: Provider,
+  storage: EphemeralStorage
+): Promise<void> {
+  let failed = false;
+
+  try {
+    if (provider.session) {
+      try {
+        await boundedCleanup(() => provider.disconnect());
+      } catch {
+        failed = true;
+      }
+    }
+
+    try {
+      await boundedCleanup(() =>
+        provider.cleanupPendingPairings({
+          deletePairings: true
+        })
+      );
+    } catch {
+      failed = true;
+    }
+  } finally {
+    storage.dispose();
+
+    provider.client.core.heartbeat.stop();
+
+    try {
+      await boundedCleanup(() =>
+        provider.client.core.relayer.transportClose()
+      );
+    } catch {
+      failed = true;
+    }
+  }
+
+  if (failed) {
+    throw new Error('Wallet connection cleanup failed');
+  }
+}
 
 export async function signInWithWalletConnect(
   audience: string,
@@ -31,135 +97,195 @@ export async function signInWithWalletConnect(
 
   pairingActive = true;
 
+  const storage = new EphemeralStorage();
+
+  const loginSignal = AbortSignal.any([
+    signal,
+    AbortSignal.timeout(LOGIN_TIMEOUT)
+  ]);
+
+  let provider: Provider | undefined;
+  let cleanup: Promise<void> | undefined;
+  let finished = false;
+
+  const dispose = (instance: Provider) => {
+    cleanup ??= disposeProvider(instance, storage);
+    return cleanup;
+  };
+
+  const displayUri = (uri: unknown) => {
+    if (
+      !finished &&
+      !loginSignal.aborted &&
+      typeof uri === 'string' &&
+      uri.startsWith('wc:') &&
+      uri.length <= 4096
+    ) {
+      onUri(uri);
+    }
+  };
+
   try {
-    const provider = await createWalletConnectProvider();
+    const initialization =
+      createWalletConnectProvider(storage);
 
-    const loginSignal = AbortSignal.any([
-      signal,
-      AbortSignal.timeout(5 * 60_000)
-    ]);
-
-    const displayUri = (uri: unknown) => {
-      if (
-        !loginSignal.aborted &&
-        typeof uri === 'string' &&
-        uri.startsWith('wc:') &&
-        uri.length <= 4096
-      ) {
-        onUri(uri);
-      }
-    };
-
-    const abort = () => {
-      provider.abortPairingAttempt();
-      if (provider.session) {
-        void provider.disconnect().catch(() => {});
-      }
-    };
-
-    provider.on('display_uri', displayUri);
-    loginSignal.addEventListener('abort', abort, {
-      once: true
-    });
-
-    try {
-      loginSignal.throwIfAborted();
-
-      if (provider.session) {
-        await provider.disconnect();
-      }
-
-      loginSignal.throwIfAborted();
-
-      const session = await provider.connect({
-        namespaces: {
-          eip155: {
-            chains: ['eip155:1'],
-            methods: ['personal_sign'],
-            events: []
-          }
+    void initialization.then(
+      instance => {
+        if (finished || loginSignal.aborted) {
+          void dispose(instance).catch(() => {});
         }
-      });
+      },
+      () => {}
+    );
 
-      loginSignal.throwIfAborted();
+    provider = await abortable(
+      initialization,
+      loginSignal
+    );
 
-      if (!session) {
-        throw new Error('Wallet pairing failed');
-      }
+    loginSignal.throwIfAborted();
 
-      const namespace = session.namespaces.eip155;
+    const instance = provider;
 
-      if (
-        !namespace ||
-        !namespace.methods.includes('personal_sign') ||
-        namespace.methods.some(
-          method => method !== 'personal_sign'
-        )
-      ) {
-        throw new Error('Unexpected wallet permissions');
-      }
-
-      const account = namespace.accounts.find(
-        value => /^eip155:1:0x[0-9a-f]{40}$/i.test(value)
-      );
-
-      if (!account) {
-        throw new Error('No supported wallet account');
-      }
-
-      const address = account.split(':')[2];
-
-      const wallet: WalletProvider = {
-        async request({ method, params }) {
-          loginSignal.throwIfAborted();
-
-          if (method === 'eth_requestAccounts') {
-            return [address];
-          }
-
-          if (
-            method !== 'personal_sign' ||
-            !params ||
-            params.length !== 2 ||
-            typeof params[0] !== 'string' ||
-            typeof params[1] !== 'string' ||
-            params[1].toLowerCase() !==
-              address.toLowerCase()
-          ) {
-            throw new Error('Unsupported wallet request');
-          }
-
-          const result = await provider.request({
-            method,
-            params
-          }, 'eip155:1');
-
-          loginSignal.throwIfAborted();
-
-          return result;
-        }
-      };
-
-      return await signInHypersnap(
-        wallet,
-        audience,
-        loginSignal
-      );
-
-    } finally {
-      loginSignal.removeEventListener('abort', abort);
-      provider.removeListener('display_uri', displayUri);
-
-      if (provider.session) {
-        await provider.disconnect().catch(() => {});
-      }
-
-      await provider.cleanupPendingPairings({
-        deletePairings: true
-      }).catch(() => {});
+    if (instance.session) {
+      throw new Error('Unexpected restored wallet session');
     }
 
+    instance.on('display_uri', displayUri);
+
+    const pairing = instance.connect({
+      namespaces: {
+        eip155: {
+          chains: ['eip155:1'],
+          methods: ['personal_sign'],
+          events: []
+        }
+      }
+    });
+
+    void pairing.then(
+      async session => {
+        if (session &&
+            (finished || loginSignal.aborted)) {
+          storage.dispose();
+
+          try {
+            await boundedCleanup(() =>
+              instance.disconnect()
+            );
+          } catch {
+            // Remote termination is best effort.
+          } finally {
+            instance.client.core.heartbeat.stop();
+
+            await boundedCleanup(() =>
+              instance.client.core.relayer.transportClose()
+            ).catch(() => {});
+          }
+        }
+      },
+      () => {}
+    ).catch(() => {});
+
+    const session = await abortable(
+      pairing,
+      loginSignal
+    );
+
+    loginSignal.throwIfAborted();
+
+    if (!session) {
+      throw new Error('Wallet pairing failed');
+    }
+
+    const namespace = session.namespaces.eip155;
+
+    if (
+      Object.keys(session.namespaces).length !== 1 ||
+      !namespace ||
+      namespace.methods.length !== 1 ||
+      namespace.methods[0] !== 'personal_sign' ||
+      namespace.events.length !== 0 ||
+      namespace.chains?.some(
+        chain => chain !== 'eip155:1'
+      ) ||
+      namespace.accounts.some(
+        account =>
+          !/^eip155:1:0x[0-9a-f]{40}$/i.test(account)
+      )
+    ) {
+      throw new Error('Unexpected wallet permissions');
+    }
+
+    const account = namespace.accounts[0];
+
+    if (!account) {
+      throw new Error('No supported wallet account');
+    }
+
+    const address = account.split(':')[2];
+
+    const wallet: WalletProvider = {
+      async request({ method, params }) {
+        loginSignal.throwIfAborted();
+
+        if (method === 'eth_requestAccounts') {
+          return [address];
+        }
+
+        if (
+          method !== 'personal_sign' ||
+          !params ||
+          params.length !== 2 ||
+          typeof params[0] !== 'string' ||
+          typeof params[1] !== 'string' ||
+          params[1].toLowerCase() !==
+            address.toLowerCase()
+        ) {
+          throw new Error('Unsupported wallet request');
+        }
+
+        const result = await abortable(
+          instance.request({
+            method,
+            params
+          }, 'eip155:1'),
+          loginSignal
+        );
+
+        loginSignal.throwIfAborted();
+
+        return result;
+      }
+    };
+
+    const authenticated = await abortable(
+      signInHypersnap(wallet, audience, loginSignal),
+      loginSignal
+    );
+
+    loginSignal.throwIfAborted();
+
+    await dispose(instance);
+
+    loginSignal.throwIfAborted();
+
+    return authenticated;
   } finally {
-    pairingActive = false;
+    finished = true;
+
+    try {
+      if (provider) {
+        provider.removeListener(
+          'display_uri',
+          displayUri
+        );
+
+        await dispose(provider);
+      }
+    } finally {
+      storage.dispose();
+      pairingActive = false;
+    }
   }
 }
