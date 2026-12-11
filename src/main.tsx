@@ -1,4 +1,11 @@
 import {
+  emptyPlayerSessions,
+  connectPlayerSession,
+  disconnectPlayerSession,
+  expirePlayerSessions,
+  setPrimaryIdentity
+} from './auth/playerSessions';
+import {
   ActivationGuard,
   type ActivationAttempt
 } from './auth/activationGuard';
@@ -1019,36 +1026,48 @@ function App() {
     activationGuard.cancel();
     setAuthAttempt(null);
   }
-  const [playerSelection, setPlayerSelection] = useState(0);
-  const [playerSession, setPlayerSession] =
-    useState<FarcasterSession | HypersnapSession | null>(null);
+  const [playerSessions, setPlayerSessions] =
+    useState(() =>
+      emptyPlayerSessions<FarcasterSession | HypersnapSession>()
+    );
 
   const completeSignIn = useAuthCallback(
     (session: FarcasterSession | HypersnapSession) => {
-      if (!activationGuard.consume(authAttempt, session)) {
+      const now = Date.now();
+
+      if (!activationGuard.consume(authAttempt, session, now)) {
         return;
       }
 
-      setPlayerSession(session);
+      setPlayerSessions(current =>
+        connectPlayerSession(current, session, now)
+      );
       setAuthAttempt(null);
     },
     [activationGuard, authAttempt]
   );
 
   useEffect(() => {
-    if (!playerSession) return;
+    const sessions = Object.values(playerSessions.accounts);
+
+    if (!sessions.length) return;
 
     const expire = () => {
-      if (Date.now() >= playerSession.expiresAt) {
-        setPlayerSession(null);
-      }
+      const now = Date.now();
+      setPlayerSessions(current =>
+        expirePlayerSessions(current, now)
+      );
     };
 
     expire();
 
+    const nextExpiry = Math.min(
+      ...sessions.map(session => session.expiresAt)
+    );
+
     const timer = setTimeout(
       expire,
-      Math.max(0, playerSession.expiresAt - Date.now())
+      Math.max(0, nextExpiry - Date.now())
     );
 
     window.addEventListener('focus', expire);
@@ -1059,7 +1078,7 @@ function App() {
       window.removeEventListener('focus', expire);
       document.removeEventListener('visibilitychange', expire);
     };
-  }, [playerSession]);
+  }, [playerSessions]);
 
   function playerBack() {
     if (signingIn) cancelSignIn();
@@ -1069,8 +1088,8 @@ function App() {
   function authControls(): HTMLElement[] {
     return Array.from(
       pauseMenu.current?.querySelectorAll<HTMLElement>(
-        '.player-signin button:not(:disabled), ' +
-        '.player-signin a[href], [data-auth-back]'
+        '.player-profile button:not(:disabled), ' +
+        '.player-profile a[href]'
       ) ?? []
     );
   }
@@ -1094,32 +1113,19 @@ function App() {
   }
 
   function selectPlayerAction() {
-    if (signingIn) {
-      const dialog = pauseMenu.current;
-      const button =
-        dialog?.querySelector<HTMLButtonElement>(
-          '[data-auth-primary]:not(:disabled)'
-        ) ??
-        dialog?.querySelector<HTMLButtonElement>(
-          '.player-signin button:not(:disabled)'
-        );
-      const focused = authControls().find(
-        control => control === document.activeElement
-      );
+    const controls = authControls();
 
-      (focused ?? button)?.click();
-      return;
-    }
+    const focused = controls.find(
+      control => control === document.activeElement
+    );
 
-    if (playerSession) {
-      setPlayerSession(null);
-      setPlayerSelection(0);
-    } else {
-      beginSignIn(
-        playerSelection === 0 ? 'farcaster' : 'hypersnap'
-      );
-    }
+    const primary = controls.find(
+      control => control.hasAttribute('data-auth-primary')
+    );
+
+    (focused ?? primary ?? controls[0])?.click();
   }
+
   const [controlsOpen, setControlsOpen] = useState(false);
   const [pauseSelection, setPauseSelection] = useState(0);
   const [theme, setTheme] = useState(loadTheme);
@@ -1402,7 +1408,6 @@ function App() {
 
   function selectPauseAction(i: number) {
     if (i === 9) {
-      setPlayerSelection(0);
       setPlayerOpen(true);
       cancelSignIn();
       return;
@@ -1482,15 +1487,10 @@ function App() {
           setPaused(false);
         } else if (action === 'back') {
           playerBack();
-        } else if (signingIn &&
-                   (action === 'next' || action === 'previous')) {
+        } else if (
+          action === 'next' || action === 'previous'
+        ) {
           moveAuthSelection(action === 'next' ? 1 : -1);
-        } else if (!signingIn && !playerSession &&
-                   action === 'next') {
-          setPlayerSelection(1);
-        } else if (!signingIn && !playerSession &&
-                   action === 'previous') {
-          setPlayerSelection(0);
         } else if (action === 'select') {
           selectPlayerAction();
         }
@@ -1688,23 +1688,11 @@ function App() {
           cancelSignIn();
           setPlayerOpen(false);
           setPaused(false);
-        } else if (
-          signingIn &&
-          event.key.startsWith('Arrow')
-        ) {
+        } else if (event.key.startsWith('Arrow')) {
           event.preventDefault();
           moveAuthSelection(
             event.key === 'ArrowDown' ||
             event.key === 'ArrowRight' ? 1 : -1
-          );
-        } else if (
-          !signingIn && !playerSession &&
-          event.key.startsWith('Arrow')
-        ) {
-          event.preventDefault();
-          setPlayerSelection(
-            event.key === 'ArrowDown' ||
-            event.key === 'ArrowRight' ? 1 : 0
           );
         } else if (
           event.key === 'Enter' &&
@@ -1886,7 +1874,7 @@ function App() {
     exchange, exchangeIndex, catalog,
     paused, pauseSelection, appearance, themeSelection,
     controlsOpen,
-    playerOpen, signingIn, playerSession, playerSelection,
+    playerOpen, signingIn, playerSessions,
     audioOpen, audioSelection,
     themeMode, themeInput, customThemes, theme
   ]);
@@ -2353,55 +2341,101 @@ function App() {
             ) : (
               <>
                 <h3>
-                  {playerSession
-                    ? `${
-                        playerSession.identity.network === 'farcaster'
-                          ? 'Farcaster' : 'Hypersnap'
-                      } #${playerSession.identity.fid}`
+                  {playerSessions.primary
+                    ? 'Connected identities'
                     : 'Guest player'}
                 </h3>
 
-                <small>
-                  {playerSession
-                    ? (
-                        playerSession.identity.network === 'hypersnap'
-                          ? 'Wallet verified · Node-attested account'
-                          : 'Farcaster authenticated'
-                      )
-                    : 'Exploring anonymously'}
-                </small>
+                {(['farcaster', 'hypersnap'] as const).map(
+                  network => {
+                    const session =
+                      playerSessions.accounts[network];
 
-                {playerSession ? (
-                  <button
-                    className="pause-item selected"
-                    onClick={selectPlayerAction}
-                  >
-                    Sign out
-                  </button>
-                ) : (
-                  (['farcaster', 'hypersnap'] as const).map(
-                    (network, i) => (
-                      <button
+                    const label = network === 'farcaster'
+                      ? 'Farcaster' : 'Hypersnap';
+
+                    const primary =
+                      playerSessions.primary === network;
+
+                    return (
+                      <section
                         key={network}
-                        className={
-                          'pause-item' +
-                          (playerSelection === i ? ' selected' : '')
-                        }
-                        onFocus={() => setPlayerSelection(i)}
-                        onClick={() => {
-                          setPlayerSelection(i);
-                          beginSignIn(network);
-                        }}
+                        className="player-identity"
                       >
-                        {playerSelection === i ? '▸ ' : ''}
-                        Sign in with {
-                          network === 'farcaster'
-                            ? 'Farcaster' : 'Hypersnap'
-                        }
-                      </button>
-                    )
-                  )
+                        <h3>{label}</h3>
+
+                        {session ? (
+                          <>
+                            <p>
+                              #{session.identity.fid}
+                              {' · '}
+                              {primary ? 'Primary' : 'Secondary'}
+                            </p>
+
+                            <small>
+                              {network === 'hypersnap'
+                                ? 'Wallet verified · Node-attested account'
+                                : 'Farcaster authenticated'}
+                            </small>
+
+                            {!primary && (
+                              <button
+                                className="pause-item"
+                                onClick={() => {
+                                  const now = Date.now();
+
+                                  setPlayerSessions(current => {
+                                    const active =
+                                      expirePlayerSessions(current, now);
+
+                                    return active.accounts[network]
+                                      ? setPrimaryIdentity(
+                                          active, network, now
+                                        )
+                                      : active;
+                                  });
+                                }}
+                              >
+                                Set as primary
+                              </button>
+                            )}
+
+                            <button
+                              className="pause-item"
+                              onClick={() => {
+                                const now = Date.now();
+
+                                setPlayerSessions(current =>
+                                  disconnectPlayerSession(
+                                    current, network, now
+                                  )
+                                );
+                              }}
+                            >
+                              Sign out of {label}
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <small>Not connected</small>
+
+                            <button
+                              className="pause-item"
+                              onClick={() => beginSignIn(network)}
+                            >
+                              Connect {label}
+                            </button>
+                          </>
+                        )}
+                      </section>
+                    );
+                  }
                 )}
+
+                <small>
+                  Primary identity is your preferred account
+                  for future supported interactions.
+                </small>
 
                 <p>Mode: Read-only</p>
                 <p>Presence: Invisible</p>
@@ -2415,7 +2449,7 @@ function App() {
               {signingIn ? 'Cancel sign-in' : 'Return to menu'}
             </button>
 
-            <small>Cross Select / Circle Back</small>
+            <small>D-pad Navigate / Cross Select / Circle Back</small>
           </section>
         ) : controlsOpen ? (
           <section className="controls-reference">

@@ -1363,3 +1363,23 @@ html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
   outline: 2px solid currentColor;
   outline-offset: 4px;
 }
+
+/* Independent player identities */
+.player-identity {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  border: 1px solid currentColor;
+  padding: 12px;
+}
+
+.player-identity h3,
+.player-identity p {
+  margin: 0;
+}
+
+.player-profile button:focus,
+.player-profile a:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
