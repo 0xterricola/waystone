@@ -1,3 +1,13 @@
+import {
+  ActivationGuard,
+  type ActivationAttempt
+} from './auth/activationGuard';
+import { FarcasterSignIn } from './ui/FarcasterSignIn';
+import { HypersnapSignIn } from './ui/HypersnapSignIn';
+import type { HypersnapSession } from './auth/hypersnap';
+import type { FarcasterSession } from './auth/farcaster';
+import { useCallback as useAuthCallback } from 'react';
+
 import { CartridgeExchange } from './ui/CartridgeExchange';
 import {
   getExchangeCatalog,
@@ -991,6 +1001,125 @@ function App() {
   }, []);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
+
+  const [playerOpen, setPlayerOpen] = useState(false);
+  const [activationGuard] =
+    useState(() => new ActivationGuard());
+
+  const [authAttempt, setAuthAttempt] =
+    useState<ActivationAttempt | null>(null);
+
+  const signingIn = authAttempt?.network ?? null;
+
+  function beginSignIn(network: 'farcaster' | 'hypersnap') {
+    setAuthAttempt(activationGuard.begin(network));
+  }
+
+  function cancelSignIn() {
+    activationGuard.cancel();
+    setAuthAttempt(null);
+  }
+  const [playerSelection, setPlayerSelection] = useState(0);
+  const [playerSession, setPlayerSession] =
+    useState<FarcasterSession | HypersnapSession | null>(null);
+
+  const completeSignIn = useAuthCallback(
+    (session: FarcasterSession | HypersnapSession) => {
+      if (!activationGuard.consume(authAttempt, session)) {
+        return;
+      }
+
+      setPlayerSession(session);
+      setAuthAttempt(null);
+    },
+    [activationGuard, authAttempt]
+  );
+
+  useEffect(() => {
+    if (!playerSession) return;
+
+    const expire = () => {
+      if (Date.now() >= playerSession.expiresAt) {
+        setPlayerSession(null);
+      }
+    };
+
+    expire();
+
+    const timer = setTimeout(
+      expire,
+      Math.max(0, playerSession.expiresAt - Date.now())
+    );
+
+    window.addEventListener('focus', expire);
+    document.addEventListener('visibilitychange', expire);
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', expire);
+      document.removeEventListener('visibilitychange', expire);
+    };
+  }, [playerSession]);
+
+  function playerBack() {
+    if (signingIn) cancelSignIn();
+    else setPlayerOpen(false);
+  }
+
+  function authControls(): HTMLElement[] {
+    return Array.from(
+      pauseMenu.current?.querySelectorAll<HTMLElement>(
+        '.player-signin button:not(:disabled), ' +
+        '.player-signin a[href], [data-auth-back]'
+      ) ?? []
+    );
+  }
+
+  function moveAuthSelection(direction: number) {
+    const controls = authControls();
+    if (!controls.length) return;
+
+    const current = controls.findIndex(
+      control => control === document.activeElement
+    );
+
+    const next = current < 0
+      ? (direction > 0 ? 0 : controls.length - 1)
+      : Math.max(
+          0,
+          Math.min(controls.length - 1, current + direction)
+        );
+
+    controls[next]?.focus();
+  }
+
+  function selectPlayerAction() {
+    if (signingIn) {
+      const dialog = pauseMenu.current;
+      const button =
+        dialog?.querySelector<HTMLButtonElement>(
+          '[data-auth-primary]:not(:disabled)'
+        ) ??
+        dialog?.querySelector<HTMLButtonElement>(
+          '.player-signin button:not(:disabled)'
+        );
+      const focused = authControls().find(
+        control => control === document.activeElement
+      );
+
+      (focused ?? button)?.click();
+      return;
+    }
+
+    if (playerSession) {
+      setPlayerSession(null);
+      setPlayerSelection(0);
+    } else {
+      beginSignIn(
+        playerSelection === 0 ? 'farcaster' : 'hypersnap'
+      );
+    }
+  }
   const [controlsOpen, setControlsOpen] = useState(false);
   const [pauseSelection, setPauseSelection] = useState(0);
   const [theme, setTheme] = useState(loadTheme);
@@ -1246,6 +1375,8 @@ function App() {
 
   function openPause() {
     if (busy) return;
+    setPlayerOpen(false);
+    cancelSignIn();
     setControlsOpen(false);
     setPauseSelection(0);
     setAudioOpen(false);
@@ -1270,6 +1401,13 @@ function App() {
   }
 
   function selectPauseAction(i: number) {
+    if (i === 9) {
+      setPlayerSelection(0);
+      setPlayerOpen(true);
+      cancelSignIn();
+      return;
+    }
+
     if (i === 8) {
       setImageMode(
         imageMode === 'automatic'
@@ -1337,6 +1475,28 @@ function App() {
       return;
     }
     if (paused) {
+      if (playerOpen) {
+        if (action === 'start') {
+          cancelSignIn();
+          setPlayerOpen(false);
+          setPaused(false);
+        } else if (action === 'back') {
+          playerBack();
+        } else if (signingIn &&
+                   (action === 'next' || action === 'previous')) {
+          moveAuthSelection(action === 'next' ? 1 : -1);
+        } else if (!signingIn && !playerSession &&
+                   action === 'next') {
+          setPlayerSelection(1);
+        } else if (!signingIn && !playerSession &&
+                   action === 'previous') {
+          setPlayerSelection(0);
+        } else if (action === 'select') {
+          selectPlayerAction();
+        }
+        return;
+      }
+
       if (controlsOpen) {
         if (action === 'start') {
           setControlsOpen(false);
@@ -1388,7 +1548,7 @@ function App() {
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(8, i + 1));
+        setPauseSelection(i => Math.min(9, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -1518,6 +1678,45 @@ function App() {
           target.isContentEditable
         )
       ) return;
+
+      if (paused && playerOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          playerBack();
+        } else if (event.key.toLowerCase() === 'm') {
+          event.preventDefault();
+          cancelSignIn();
+          setPlayerOpen(false);
+          setPaused(false);
+        } else if (
+          signingIn &&
+          event.key.startsWith('Arrow')
+        ) {
+          event.preventDefault();
+          moveAuthSelection(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight' ? 1 : -1
+          );
+        } else if (
+          !signingIn && !playerSession &&
+          event.key.startsWith('Arrow')
+        ) {
+          event.preventDefault();
+          setPlayerSelection(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight' ? 1 : 0
+          );
+        } else if (
+          event.key === 'Enter' &&
+          !(target instanceof HTMLAnchorElement)
+        ) {
+          if (!(target instanceof HTMLButtonElement)) {
+            event.preventDefault();
+            selectPlayerAction();
+          }
+        }
+        return;
+      }
 
       if (paused && controlsOpen) {
         if (event.key.toLowerCase() === 'm') {
@@ -1687,6 +1886,7 @@ function App() {
     exchange, exchangeIndex, catalog,
     paused, pauseSelection, appearance, themeSelection,
     controlsOpen,
+    playerOpen, signingIn, playerSession, playerSelection,
     audioOpen, audioSelection,
     themeMode, themeInput, customThemes, theme
   ]);
@@ -2119,19 +2319,105 @@ function App() {
         aria-labelledby="pause-heading"
         onCancel={event => {
           event.preventDefault();
-          if (controlsOpen) setControlsOpen(false);
+          if (playerOpen) playerBack();
+          else if (controlsOpen) setControlsOpen(false);
           else if (audioOpen) setAudioOpen(false);
           else if (appearance) appearanceBack();
           else setPaused(false);
         }}
       >
         <h2 id="pause-heading">
-          {controlsOpen ? 'Controls' :
+          {playerOpen ? 'Player Profile' : controlsOpen ? 'Controls' :
             audioOpen ? 'Audio' :
             appearance ? 'Appearance' : 'Menu'}
         </h2>
 
-        {controlsOpen ? (
+        {playerOpen ? (
+          <section className="player-profile">
+            {signingIn === 'hypersnap' ? (
+              <HypersnapSignIn
+                audience={new URL(
+                  import.meta.env.BASE_URL,
+                  window.location.origin
+                ).href}
+                onComplete={completeSignIn}
+              />
+            ) : signingIn === 'farcaster' ? (
+              <FarcasterSignIn
+                audience={new URL(
+                  import.meta.env.BASE_URL,
+                  window.location.origin
+                ).href}
+                onComplete={completeSignIn}
+              />
+            ) : (
+              <>
+                <h3>
+                  {playerSession
+                    ? `${
+                        playerSession.identity.network === 'farcaster'
+                          ? 'Farcaster' : 'Hypersnap'
+                      } #${playerSession.identity.fid}`
+                    : 'Guest player'}
+                </h3>
+
+                <small>
+                  {playerSession
+                    ? (
+                        playerSession.identity.network === 'hypersnap'
+                          ? 'Wallet verified · Node-attested account'
+                          : 'Farcaster authenticated'
+                      )
+                    : 'Exploring anonymously'}
+                </small>
+
+                {playerSession ? (
+                  <button
+                    className="pause-item selected"
+                    onClick={selectPlayerAction}
+                  >
+                    Sign out
+                  </button>
+                ) : (
+                  (['farcaster', 'hypersnap'] as const).map(
+                    (network, i) => (
+                      <button
+                        key={network}
+                        className={
+                          'pause-item' +
+                          (playerSelection === i ? ' selected' : '')
+                        }
+                        onFocus={() => setPlayerSelection(i)}
+                        onClick={() => {
+                          setPlayerSelection(i);
+                          beginSignIn(network);
+                        }}
+                      >
+                        {playerSelection === i ? '▸ ' : ''}
+                        Sign in with {
+                          network === 'farcaster'
+                            ? 'Farcaster' : 'Hypersnap'
+                        }
+                      </button>
+                    )
+                  )
+                )}
+
+                <p>Mode: Read-only</p>
+                <p>Presence: Invisible</p>
+              </>
+            )}
+
+            <button
+              data-auth-back
+              onClick={playerBack}
+            >
+              {signingIn ? 'Cancel sign-in' : 'Return to menu'}
+            </button>
+
+            <small>Cross Select / Circle Back</small>
+          </section>
+        ) : controlsOpen ? (
           <section className="controls-reference">
             <table>
               <thead>
@@ -2334,7 +2620,8 @@ function App() {
               imageMode === 'automatic'
                 ? 'Automatic'
                 : 'Click-to-load'
-            }`
+            }`,
+            'Player Profile'
           ].map((label, i) => (
             <button
               key={i}

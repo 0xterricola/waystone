@@ -10,11 +10,16 @@
     "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@farcaster/auth-client": "0.7.1",
+    "@walletconnect/universal-provider": "2.26.1",
     "hls.js": "1.7.5",
+    "qrcode": "1.5.4",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "viem": "2.58.11"
   },
   "devDependencies": {
+    "@types/qrcode": "1.5.5",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",

@@ -1314,3 +1314,52 @@ html[data-theme="waystone.leonida"] .exchange-cartridge {
 html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
   gap: 6px;
 }
+
+/* Player authentication */
+
+.player-signin {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  min-width: 0;
+}
+
+.player-signin-qr {
+  width: min(240px, 100%);
+  height: auto;
+  background: white;
+  image-rendering: pixelated;
+}
+
+.player-signin small {
+  color: var(--ws-text-muted);
+  line-height: 1.5;
+}
+
+.player-signin a {
+  color: var(--ws-primary);
+}
+
+.player-profile {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.player-profile > h3,
+.player-profile > p {
+  margin: 0;
+}
+
+.player-profile > small {
+  color: var(--ws-text-muted);
+}
+
+/* Authentication controller focus */
+.player-signin button:focus,
+.player-signin a:focus,
+.player-profile > [data-auth-back]:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
