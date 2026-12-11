@@ -116,6 +116,69 @@ const AUTH_NODES = [
   'https://hypersnap.imgnai.com'
 ] as const;
 
+export const MAX_REGISTRY_RESPONSE_BYTES = 64 * 1024;
+
+export async function readRegistryResponse(
+  response: Response,
+  signal: AbortSignal
+): Promise<unknown> {
+  signal.throwIfAborted();
+
+  const length = response.headers.get('content-length');
+
+  if (
+    length !== null &&
+    Number(length) > MAX_REGISTRY_RESPONSE_BYTES
+  ) {
+    void response.body?.cancel().catch(() => {});
+    throw new Error('Registry response too large');
+  }
+
+  if (!response.body) {
+    throw new Error('Missing registry response body');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', {
+    fatal: true
+  });
+
+  let bytes = 0;
+  let text = '';
+  let complete = false;
+
+  try {
+    while (true) {
+      signal.throwIfAborted();
+
+      const { done, value } = await reader.read();
+
+      signal.throwIfAborted();
+
+      if (done) break;
+
+      bytes += value.byteLength;
+
+      if (bytes > MAX_REGISTRY_RESPONSE_BYTES) {
+        throw new Error('Registry response too large');
+      }
+
+      text += decoder.decode(value, { stream: true });
+    }
+
+    text += decoder.decode();
+    complete = true;
+
+    return JSON.parse(text) as unknown;
+  } finally {
+    if (!complete) {
+      void reader.cancel().catch(() => {});
+    }
+
+    reader.releaseLock();
+  }
+}
+
 async function lookupCustody(
   node: string,
   kind: RegistryKind,
@@ -136,7 +199,9 @@ async function lookupCustody(
     referrerPolicy: 'no-referrer'
   });
 
-  const payload: unknown = await response.json();
+  const payload = await readRegistryResponse(
+    response, signal
+  );
 
   if (response.status === 400) {
     const data = object(payload);
