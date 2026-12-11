@@ -149,7 +149,7 @@ export function FarcasterSignIn({
             target="_blank"
             rel="noopener noreferrer"
           >
-            Open Farcaster
+            Open Farcaster (farcaster.xyz)
           </a>
 
           <small role="status">

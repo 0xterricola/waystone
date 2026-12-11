@@ -27,7 +27,11 @@ const identityUrl = moduleUrl(
 const { createSessionKey, identityNonce } =
   await import(identityUrl);
 
-const { verifyFarcasterProof, pollFarcasterSignIn } =
+const {
+  verifyFarcasterProof,
+  pollFarcasterSignIn,
+  validateFarcasterSignInUrl
+} =
   await import(moduleUrl(
     compile('../src/auth/farcaster.ts')
       .replace(/(['"])\.\/identity\1/g,
@@ -193,5 +197,74 @@ test('expired login attempt cannot query the relay', async () => {
       new AbortController().signal
     ),
     /Sign-in request expired/
+  );
+});
+
+const TOKEN = 'test-channel-token';
+const TRUSTED = 'https://farcaster.xyz/~/siwf';
+
+test('accept current Farcaster destination', () => {
+  const url = `${TRUSTED}?channelToken=${TOKEN}`;
+
+  assert.equal(
+    validateFarcasterSignInUrl(url, TOKEN),
+    url
+  );
+});
+
+const rejectedDestinations = [
+  ['insecure transport',
+    `http://farcaster.xyz/~/siwf?channelToken=${TOKEN}`],
+  ['foreign origin',
+    `https://example.com/~/siwf?channelToken=${TOKEN}`],
+  ['deceptive hostname',
+    `https://farcaster.xyz.example.com/~/siwf?channelToken=${TOKEN}`],
+  ['embedded credentials',
+    `https://user@farcaster.xyz/~/siwf?channelToken=${TOKEN}`],
+  ['unexpected port',
+    `https://farcaster.xyz:8443/~/siwf?channelToken=${TOKEN}`],
+  ['unexpected path',
+    `https://farcaster.xyz/other?channelToken=${TOKEN}`],
+  ['fragment',
+    `${TRUSTED}?channelToken=${TOKEN}#redirect`],
+  ['missing token', TRUSTED],
+  ['substituted token',
+    `${TRUSTED}?channelToken=foreign-token`],
+  ['duplicate token',
+    `${TRUSTED}?channelToken=${TOKEN}&channelToken=${TOKEN}`],
+  ['additional redirect parameter',
+    `${TRUSTED}?channelToken=${TOKEN}&redirect=https://example.com`],
+  ['malformed URL', 'invalid-url'],
+  ['relative URL', `/~/siwf?channelToken=${TOKEN}`],
+  ['oversized URL',
+    `${TRUSTED}?channelToken=${'a'.repeat(2049)}`]
+];
+
+for (const [name, url] of rejectedDestinations) {
+  test(`reject Farcaster destination: ${name}`, () => {
+    assert.throws(
+      () => validateFarcasterSignInUrl(url, TOKEN),
+      /Farcaster sign-in link/
+    );
+  });
+}
+
+test('reject empty channel token', () => {
+  assert.throws(
+    () => validateFarcasterSignInUrl(
+      `${TRUSTED}?channelToken=`, ''
+    ),
+    /Farcaster sign-in link/
+  );
+});
+
+test('reject oversized channel token', () => {
+  const token = 'a'.repeat(1025);
+
+  assert.throws(
+    () => validateFarcasterSignInUrl(
+      `${TRUSTED}?channelToken=${token}`, token
+    ),
+    /Farcaster sign-in link/
   );
 });

@@ -49,6 +49,43 @@ async function authClient(): Promise<AppClient> {
   });
 }
 
+export function validateFarcasterSignInUrl(
+  value: string,
+  channelToken: string
+): string {
+  if (
+    typeof value !== 'string' ||
+    value.length > 2048 ||
+    typeof channelToken !== 'string' ||
+    !channelToken ||
+    channelToken.length > 1024
+  ) {
+    throw new Error('Invalid Farcaster sign-in link');
+  }
+
+  let url: URL;
+
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('Invalid Farcaster sign-in link');
+  }
+
+  if (
+    url.origin !== 'https://farcaster.xyz' ||
+    url.pathname !== '/~/siwf' ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    [...url.searchParams.keys()].length !== 1 ||
+    url.searchParams.get('channelToken') !== channelToken
+  ) {
+    throw new Error('Untrusted Farcaster sign-in link');
+  }
+
+  return url.href;
+}
+
 export async function beginFarcasterSignIn(
   audience: string
 ): Promise<FarcasterAttempt> {
@@ -97,7 +134,10 @@ export async function beginFarcasterSignIn(
     client,
     key,
     channelToken: result.data.channelToken,
-    url: result.data.url,
+    url: validateFarcasterSignInUrl(
+      result.data.url,
+      result.data.channelToken
+    ),
     nonce,
     audience,
     expiresAt,
