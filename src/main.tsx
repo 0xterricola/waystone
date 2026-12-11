@@ -1,3 +1,7 @@
+import { FarcasterSignIn } from './ui/FarcasterSignIn';
+import type { FarcasterSession } from './auth/farcaster';
+import { useCallback as useAuthCallback } from 'react';
+
 import { CartridgeExchange } from './ui/CartridgeExchange';
 import {
   getExchangeCatalog,
@@ -991,6 +995,60 @@ function App() {
   }, []);
   const [started, setStarted] = useState(false);
   const [paused, setPaused] = useState(false);
+
+  const [playerOpen, setPlayerOpen] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [playerSession, setPlayerSession] =
+    useState<FarcasterSession | null>(null);
+
+  const completeSignIn = useAuthCallback(
+    (session: FarcasterSession) => {
+      setPlayerSession(session);
+      setSigningIn(false);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!playerSession) return;
+
+    const expire = () => {
+      if (Date.now() >= playerSession.expiresAt) {
+        setPlayerSession(null);
+      }
+    };
+
+    expire();
+
+    const timer = setTimeout(
+      expire,
+      Math.max(0, playerSession.expiresAt - Date.now())
+    );
+
+    window.addEventListener('focus', expire);
+    document.addEventListener('visibilitychange', expire);
+
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', expire);
+      document.removeEventListener('visibilitychange', expire);
+    };
+  }, [playerSession]);
+
+  function playerBack() {
+    if (signingIn) setSigningIn(false);
+    else setPlayerOpen(false);
+  }
+
+  function selectPlayerAction() {
+    if (signingIn) return;
+
+    if (playerSession) {
+      setPlayerSession(null);
+    } else {
+      setSigningIn(true);
+    }
+  }
   const [controlsOpen, setControlsOpen] = useState(false);
   const [pauseSelection, setPauseSelection] = useState(0);
   const [theme, setTheme] = useState(loadTheme);
@@ -1246,6 +1304,8 @@ function App() {
 
   function openPause() {
     if (busy) return;
+    setPlayerOpen(false);
+    setSigningIn(false);
     setControlsOpen(false);
     setPauseSelection(0);
     setAudioOpen(false);
@@ -1270,6 +1330,12 @@ function App() {
   }
 
   function selectPauseAction(i: number) {
+    if (i === 9) {
+      setPlayerOpen(true);
+      setSigningIn(false);
+      return;
+    }
+
     if (i === 8) {
       setImageMode(
         imageMode === 'automatic'
@@ -1337,6 +1403,19 @@ function App() {
       return;
     }
     if (paused) {
+      if (playerOpen) {
+        if (action === 'start') {
+          setSigningIn(false);
+          setPlayerOpen(false);
+          setPaused(false);
+        } else if (action === 'back') {
+          playerBack();
+        } else if (action === 'select') {
+          selectPlayerAction();
+        }
+        return;
+      }
+
       if (controlsOpen) {
         if (action === 'start') {
           setControlsOpen(false);
@@ -1388,7 +1467,7 @@ function App() {
       if (action === 'start' || action === 'back') {
         setPaused(false);
       } else if (action === 'next') {
-        setPauseSelection(i => Math.min(8, i + 1));
+        setPauseSelection(i => Math.min(9, i + 1));
       } else if (action === 'previous') {
         setPauseSelection(i => Math.max(0, i - 1));
       } else if (action === 'select') {
@@ -1518,6 +1597,26 @@ function App() {
           target.isContentEditable
         )
       ) return;
+
+      if (paused && playerOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          playerBack();
+        } else if (event.key.toLowerCase() === 'm') {
+          event.preventDefault();
+          setSigningIn(false);
+          setPlayerOpen(false);
+          setPaused(false);
+        } else if (
+          event.key === 'Enter' &&
+          !(target instanceof HTMLButtonElement) &&
+          !(target instanceof HTMLAnchorElement)
+        ) {
+          event.preventDefault();
+          selectPlayerAction();
+        }
+        return;
+      }
 
       if (paused && controlsOpen) {
         if (event.key.toLowerCase() === 'm') {
@@ -1687,6 +1786,7 @@ function App() {
     exchange, exchangeIndex, catalog,
     paused, pauseSelection, appearance, themeSelection,
     controlsOpen,
+    playerOpen, signingIn, playerSession,
     audioOpen, audioSelection,
     themeMode, themeInput, customThemes, theme
   ]);
@@ -2119,19 +2219,64 @@ function App() {
         aria-labelledby="pause-heading"
         onCancel={event => {
           event.preventDefault();
-          if (controlsOpen) setControlsOpen(false);
+          if (playerOpen) playerBack();
+          else if (controlsOpen) setControlsOpen(false);
           else if (audioOpen) setAudioOpen(false);
           else if (appearance) appearanceBack();
           else setPaused(false);
         }}
       >
         <h2 id="pause-heading">
-          {controlsOpen ? 'Controls' :
+          {playerOpen ? 'Player Profile' : controlsOpen ? 'Controls' :
             audioOpen ? 'Audio' :
             appearance ? 'Appearance' : 'Menu'}
         </h2>
 
-        {controlsOpen ? (
+        {playerOpen ? (
+          <section className="player-profile">
+            {signingIn ? (
+              <FarcasterSignIn
+                audience={new URL(
+                  import.meta.env.BASE_URL,
+                  window.location.origin
+                ).href}
+                onComplete={completeSignIn}
+              />
+            ) : (
+              <>
+                <h3>
+                  {playerSession
+                    ? `Farcaster #${playerSession.identity.fid}`
+                    : 'Guest player'}
+                </h3>
+
+                <small>
+                  {playerSession
+                    ? 'Verified identity'
+                    : 'Exploring anonymously'}
+                </small>
+
+                <button
+                  className="pause-item selected"
+                  onClick={selectPlayerAction}
+                >
+                  {playerSession
+                    ? 'Sign out'
+                    : 'Sign in with Farcaster'}
+                </button>
+
+                <p>Mode: Read-only</p>
+                <p>Presence: Invisible</p>
+              </>
+            )}
+
+            <button onClick={playerBack}>
+              {signingIn ? 'Cancel sign-in' : 'Return to menu'}
+            </button>
+
+            <small>Cross Select / Circle Back</small>
+          </section>
+        ) : controlsOpen ? (
           <section className="controls-reference">
             <table>
               <thead>
@@ -2334,7 +2479,8 @@ function App() {
               imageMode === 'automatic'
                 ? 'Automatic'
                 : 'Click-to-load'
-            }`
+            }`,
+            'Player Profile'
           ].map((label, i) => (
             <button
               key={i}
