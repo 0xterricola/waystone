@@ -1,3 +1,7 @@
+import {
+  ActivationGuard,
+  type ActivationAttempt
+} from './auth/activationGuard';
 import { FarcasterSignIn } from './ui/FarcasterSignIn';
 import { HypersnapSignIn } from './ui/HypersnapSignIn';
 import type { HypersnapSession } from './auth/hypersnap';
@@ -999,18 +1003,36 @@ function App() {
   const [paused, setPaused] = useState(false);
 
   const [playerOpen, setPlayerOpen] = useState(false);
-  const [signingIn, setSigningIn] =
-    useState<'farcaster' | 'hypersnap' | null>(null);
+  const [activationGuard] =
+    useState(() => new ActivationGuard());
+
+  const [authAttempt, setAuthAttempt] =
+    useState<ActivationAttempt | null>(null);
+
+  const signingIn = authAttempt?.network ?? null;
+
+  function beginSignIn(network: 'farcaster' | 'hypersnap') {
+    setAuthAttempt(activationGuard.begin(network));
+  }
+
+  function cancelSignIn() {
+    activationGuard.cancel();
+    setAuthAttempt(null);
+  }
   const [playerSelection, setPlayerSelection] = useState(0);
   const [playerSession, setPlayerSession] =
     useState<FarcasterSession | HypersnapSession | null>(null);
 
   const completeSignIn = useAuthCallback(
     (session: FarcasterSession | HypersnapSession) => {
+      if (!activationGuard.consume(authAttempt, session)) {
+        return;
+      }
+
       setPlayerSession(session);
-      setSigningIn(null);
+      setAuthAttempt(null);
     },
-    []
+    [activationGuard, authAttempt]
   );
 
   useEffect(() => {
@@ -1040,7 +1062,7 @@ function App() {
   }, [playerSession]);
 
   function playerBack() {
-    if (signingIn) setSigningIn(null);
+    if (signingIn) cancelSignIn();
     else setPlayerOpen(false);
   }
 
@@ -1062,7 +1084,7 @@ function App() {
       setPlayerSession(null);
       setPlayerSelection(0);
     } else {
-      setSigningIn(
+      beginSignIn(
         playerSelection === 0 ? 'farcaster' : 'hypersnap'
       );
     }
@@ -1323,7 +1345,7 @@ function App() {
   function openPause() {
     if (busy) return;
     setPlayerOpen(false);
-    setSigningIn(null);
+    cancelSignIn();
     setControlsOpen(false);
     setPauseSelection(0);
     setAudioOpen(false);
@@ -1351,7 +1373,7 @@ function App() {
     if (i === 9) {
       setPlayerSelection(0);
       setPlayerOpen(true);
-      setSigningIn(null);
+      cancelSignIn();
       return;
     }
 
@@ -1424,7 +1446,7 @@ function App() {
     if (paused) {
       if (playerOpen) {
         if (action === 'start') {
-          setSigningIn(null);
+          cancelSignIn();
           setPlayerOpen(false);
           setPaused(false);
         } else if (action === 'back') {
@@ -1629,7 +1651,7 @@ function App() {
           playerBack();
         } else if (event.key.toLowerCase() === 'm') {
           event.preventDefault();
-          setSigningIn(null);
+          cancelSignIn();
           setPlayerOpen(false);
           setPaused(false);
         } else if (
@@ -2322,7 +2344,7 @@ function App() {
                         onFocus={() => setPlayerSelection(i)}
                         onClick={() => {
                           setPlayerSelection(i);
-                          setSigningIn(network);
+                          beginSignIn(network);
                         }}
                       >
                         {playerSelection === i ? '▸ ' : ''}
