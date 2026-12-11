@@ -1066,6 +1066,33 @@ function App() {
     else setPlayerOpen(false);
   }
 
+  function authControls(): HTMLElement[] {
+    return Array.from(
+      pauseMenu.current?.querySelectorAll<HTMLElement>(
+        '.player-signin button:not(:disabled), ' +
+        '.player-signin a[href], [data-auth-back]'
+      ) ?? []
+    );
+  }
+
+  function moveAuthSelection(direction: number) {
+    const controls = authControls();
+    if (!controls.length) return;
+
+    const current = controls.findIndex(
+      control => control === document.activeElement
+    );
+
+    const next = current < 0
+      ? (direction > 0 ? 0 : controls.length - 1)
+      : Math.max(
+          0,
+          Math.min(controls.length - 1, current + direction)
+        );
+
+    controls[next]?.focus();
+  }
+
   function selectPlayerAction() {
     if (signingIn) {
       const dialog = pauseMenu.current;
@@ -1076,7 +1103,11 @@ function App() {
         dialog?.querySelector<HTMLButtonElement>(
           '.player-signin button:not(:disabled)'
         );
-      button?.click();
+      const focused = authControls().find(
+        control => control === document.activeElement
+      );
+
+      (focused ?? button)?.click();
       return;
     }
 
@@ -1451,6 +1482,9 @@ function App() {
           setPaused(false);
         } else if (action === 'back') {
           playerBack();
+        } else if (signingIn &&
+                   (action === 'next' || action === 'previous')) {
+          moveAuthSelection(action === 'next' ? 1 : -1);
         } else if (!signingIn && !playerSession &&
                    action === 'next') {
           setPlayerSelection(1);
@@ -1655,6 +1689,15 @@ function App() {
           setPlayerOpen(false);
           setPaused(false);
         } else if (
+          signingIn &&
+          event.key.startsWith('Arrow')
+        ) {
+          event.preventDefault();
+          moveAuthSelection(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight' ? 1 : -1
+          );
+        } else if (
           !signingIn && !playerSession &&
           event.key.startsWith('Arrow')
         ) {
@@ -1667,8 +1710,7 @@ function App() {
           event.key === 'Enter' &&
           !(target instanceof HTMLAnchorElement)
         ) {
-          if (!signingIn ||
-              !(target instanceof HTMLButtonElement)) {
+          if (!(target instanceof HTMLButtonElement)) {
             event.preventDefault();
             selectPlayerAction();
           }
@@ -2366,7 +2408,10 @@ function App() {
               </>
             )}
 
-            <button onClick={playerBack}>
+            <button
+              data-auth-back
+              onClick={playerBack}
+            >
               {signingIn ? 'Cancel sign-in' : 'Return to menu'}
             </button>
 

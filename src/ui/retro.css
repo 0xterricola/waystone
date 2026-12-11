@@ -1355,3 +1355,11 @@ html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
 .player-profile > small {
   color: var(--ws-text-muted);
 }
+
+/* Authentication controller focus */
+.player-signin button:focus,
+.player-signin a:focus,
+.player-profile > [data-auth-back]:focus {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
