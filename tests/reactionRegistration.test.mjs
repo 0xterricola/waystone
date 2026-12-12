@@ -41,6 +41,16 @@ const auth = compile(
 
 const posting = compile('../src/auth/postingKey.ts');
 
+const reconciliationUrl = compile(
+  '../src/auth/reactionReconciliation.ts',
+  {
+    './abortable': compile('../src/auth/abortable.ts')
+  }
+);
+
+const { createReactionReconciliation } =
+  await import(reconciliationUrl);
+
 const lifecycle = compile('../src/auth/reactionLifecycle.ts');
 
 const envelope = compile(
@@ -65,6 +75,7 @@ const { createReactionRegistration } = await import(
   compile('../src/auth/reactionRegistration.ts', {
     './reactionAuthorization': auth,
     './reactionLifecycle': lifecycle,
+    './reactionReconciliation': reconciliationUrl,
     './reactionSignerState':
       compile('../src/auth/reactionSignerState.ts'),
     './postingKey': posting,
@@ -103,6 +114,9 @@ function fixture(options = {}) {
   let custodyChecks = 0;
   let absenceChecks = 0;
   let remoteRemoved = false;
+  let confirmationReads = 0;
+  let pollingDelays = 0;
+  let removalPending = false;
 
   const session = {
     identity: { network: 'hypersnap', fid: '21024' },
@@ -121,6 +135,17 @@ function fixture(options = {}) {
     () => currentSession,
     {
       now: () => now,
+
+      reconciliation: createReactionReconciliation(
+        async (_, signal) => {
+          signal.throwIfAborted();
+          pollingDelays++;
+
+          if (options.abortOnPoll) {
+            options.abortOnPoll.abort();
+          }
+        }
+      ),
 
       async createKey() {
         generatedKey = await createPostingKey();
@@ -149,6 +174,14 @@ function fixture(options = {}) {
             throw new Error('Registry unavailable');
           }
 
+          if (
+            removalPending &&
+            options.removalLag &&
+            absenceChecks >= 2 + options.removalLag
+          ) {
+            remoteRemoved = true;
+          }
+
           return remoteRemoved;
         },
 
@@ -163,7 +196,13 @@ function fixture(options = {}) {
         },
 
         async confirmSigner(expected) {
-          if (options.confirmationFailure) {
+          confirmationReads++;
+
+          if (
+            options.confirmationFailure ||
+            confirmationReads <=
+              (options.registrationLag ?? 0)
+          ) {
             throw new Error('Signer not confirmed');
           }
 
@@ -182,7 +221,11 @@ function fixture(options = {}) {
 
           if (submissions > 1 &&
               !options.removalUnconfirmed) {
-            remoteRemoved = true;
+            removalPending = true;
+
+            if (!options.removalLag) {
+              remoteRemoved = true;
+            }
           }
 
           assert.ok(bytes instanceof Uint8Array);
@@ -228,6 +271,8 @@ function fixture(options = {}) {
     get submissions() { return submissions; },
     get custodyChecks() { return custodyChecks; },
     get absenceChecks() { return absenceChecks; },
+    get confirmationReads() { return confirmationReads; },
+    get pollingDelays() { return pollingDelays; },
     removeRemotely() { remoteRemoved = true; },
     revoke(signal = new AbortController().signal) {
       return registration.revoke(signal);
@@ -435,7 +480,7 @@ test('unconfirmed removal retains recovery key', async () => {
   await f.run();
 
   await assert.rejects(
-    f.revoke(), /removal not confirmed/
+    f.revoke(), /Remote state not confirmed/
   );
 
   assert.equal(f.registration.getState().phase, 'uncertain');
@@ -521,4 +566,93 @@ test('expired recovery window cannot sign removal', async () => {
 
   assert.equal(f.submissions, 1);
   assert.equal(f.registration.canPublish(), false);
+});
+
+test('registration reconciles lag without resubmission', async () => {
+  const f = fixture({ registrationLag: 2 });
+
+  await f.run();
+
+  assert.equal(f.confirmationReads, 3);
+  assert.equal(f.pollingDelays, 2);
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('registration polling exhaustion remains uncertain', async () => {
+  const f = fixture({ confirmationFailure: true });
+
+  await assert.rejects(f.run(), /not confirmed/);
+
+  assert.equal(f.confirmationReads, 5);
+  assert.equal(f.pollingDelays, 4);
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+test('revocation reconciles lag without resubmission', async () => {
+  const f = fixture({ removalLag: 2 });
+
+  await f.run();
+  await f.revoke();
+
+  assert.equal(f.absenceChecks, 4);
+  assert.equal(f.pollingDelays, 2);
+  assert.equal(f.submissions, 2);
+  assert.equal(f.key.disposed, true);
+});
+
+test('revocation polling exhaustion preserves recovery key', async () => {
+  const f = fixture({ removalUnconfirmed: true });
+
+  await f.run();
+
+  await assert.rejects(
+    f.revoke(), /Remote state not confirmed/
+  );
+
+  assert.equal(f.absenceChecks, 6);
+  assert.equal(f.pollingDelays, 4);
+  assert.equal(f.submissions, 2);
+  assert.equal(f.key.disposed, false);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+test('cancellation during registration polling blocks activation', async () => {
+  const controller = new AbortController();
+
+  const f = fixture({
+    registrationLag: 2,
+    abortOnPoll: controller
+  });
+
+  await assert.rejects(
+    f.run(controller.signal)
+  );
+
+  assert.equal(f.confirmationReads, 1);
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+test('cancellation during removal polling preserves uncertainty', async () => {
+  const controller = new AbortController();
+
+  const f = fixture({
+    removalLag: 2,
+    abortOnPoll: controller
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.revoke(controller.signal)
+  );
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.absenceChecks, 2);
+  assert.equal(f.key.disposed, false);
+  assert.equal(f.registration.getState().phase, 'uncertain');
 });

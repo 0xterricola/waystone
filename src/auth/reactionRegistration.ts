@@ -17,6 +17,9 @@ import {
 
 import { createReactionCustodyVerifier } from './reactionCustody';
 import { createReactionSignerApi } from './reactionSignerApi';
+import {
+  createReactionReconciliation
+} from './reactionReconciliation';
 import { createReactionSubmission } from '../protocol/reactionSubmission';
 import { approveReactionKeyWithWalletConnect } from './walletConnect';
 import {
@@ -41,6 +44,8 @@ export interface RegistrationDependencies {
   readonly submission: ReturnType<typeof createReactionSubmission>;
   readonly approve: Approval;
   readonly now: () => number;
+  readonly reconciliation:
+    ReturnType<typeof createReactionReconciliation>;
 }
 
 export function createReactionRegistration(
@@ -54,6 +59,7 @@ export function createReactionRegistration(
     submission: createReactionSubmission(),
     approve: approveReactionKeyWithWalletConnect,
     now: Date.now,
+    reconciliation: createReactionReconciliation(),
     ...overrides
   };
 
@@ -303,11 +309,25 @@ export function createReactionRegistration(
 
       // An unknown submission may still have registered the key.
       // Inspect remote state without repeating the submission.
-      const confirmation = await deps.signers.confirmSigner({
+      const expectedSigner = {
         fid,
         publicKey: key.publicKey,
         nonce: approval.nonce
-      }, operationSignal);
+      };
+
+      const confirmation = await deps.reconciliation.confirm(
+        readSignal => {
+          guard();
+          return deps.signers.confirmSigner(
+            expectedSigner, readSignal
+          );
+        },
+        () => {
+          guard();
+          return true;
+        },
+        operationSignal
+      );
 
       registrationConfirmed = true;
 
@@ -401,11 +421,21 @@ export function createReactionRegistration(
       // An uncertain KEY_ADD may still be pending.
       // Absence alone cannot establish its removal.
       if (!registrationConfirmed) {
-        await deps.signers.confirmSigner({
-          fid,
-          publicKey: postingKey.publicKey,
-          nonce
-        }, operationSignal);
+        await deps.reconciliation.confirm(
+          readSignal => {
+            guard();
+            return deps.signers.confirmSigner({
+              fid,
+              publicKey: postingKey.publicKey,
+              nonce
+            }, readSignal);
+          },
+          () => {
+            guard();
+            return true;
+          },
+          operationSignal
+        );
 
         guard();
         registrationConfirmed = true;
@@ -454,15 +484,21 @@ export function createReactionRegistration(
 
       guard();
 
-      const removed = await deps.signers.confirmSignerAbsent(
-        fid, postingKey.publicKey, operationSignal
+      await deps.reconciliation.confirm(
+        readSignal => {
+          guard();
+          return deps.signers.confirmSignerAbsent(
+            fid, postingKey.publicKey, readSignal
+          );
+        },
+        absent => {
+          guard();
+          return absent === true;
+        },
+        operationSignal
       );
 
       guard();
-
-      if (!removed) {
-        throw new Error('Remote signer removal not confirmed');
-      }
 
       advance({ type: 'removed', generation });
       disposeKey();
