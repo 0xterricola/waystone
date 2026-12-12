@@ -84,11 +84,19 @@ async function disposeProvider(
   }
 }
 
-export async function signInWithWalletConnect(
-  audience: string,
+type WalletMethod =
+  | 'personal_sign'
+  | 'eth_signTypedData_v4';
+
+async function withRestrictedWallet<T>(
+  permittedMethod: WalletMethod,
   signal: AbortSignal,
-  onUri: (uri: string) => void
-): Promise<HypersnapSession> {
+  onUri: (uri: string) => void,
+  operation: (
+    wallet: WalletProvider,
+    signal: AbortSignal
+  ) => Promise<T>
+): Promise<T> {
   signal.throwIfAborted();
 
   if (pairingActive) {
@@ -157,7 +165,7 @@ export async function signInWithWalletConnect(
       namespaces: {
         eip155: {
           chains: ['eip155:1'],
-          methods: ['personal_sign'],
+          methods: [permittedMethod],
           events: []
         }
       }
@@ -204,7 +212,7 @@ export async function signInWithWalletConnect(
       Object.keys(session.namespaces).length !== 1 ||
       !namespace ||
       namespace.methods.length !== 1 ||
-      namespace.methods[0] !== 'personal_sign' ||
+      namespace.methods[0] !== permittedMethod ||
       namespace.events.length !== 0 ||
       namespace.chains?.some(
         chain => chain !== 'eip155:1'
@@ -233,13 +241,16 @@ export async function signInWithWalletConnect(
           return [address];
         }
 
+        const addressIndex =
+          permittedMethod === 'personal_sign' ? 1 : 0;
+
         if (
-          method !== 'personal_sign' ||
+          method !== permittedMethod ||
           !params ||
           params.length !== 2 ||
           typeof params[0] !== 'string' ||
           typeof params[1] !== 'string' ||
-          params[1].toLowerCase() !==
+          String(params[addressIndex]).toLowerCase() !==
             address.toLowerCase()
         ) {
           throw new Error('Unsupported wallet request');
@@ -260,7 +271,7 @@ export async function signInWithWalletConnect(
     };
 
     const authenticated = await abortable(
-      signInHypersnap(wallet, audience, loginSignal),
+      operation(wallet, loginSignal),
       loginSignal
     );
 
@@ -288,4 +299,18 @@ export async function signInWithWalletConnect(
       pairingActive = false;
     }
   }
+}
+
+export async function signInWithWalletConnect(
+  audience: string,
+  signal: AbortSignal,
+  onUri: (uri: string) => void
+): Promise<HypersnapSession> {
+  return withRestrictedWallet(
+    'personal_sign',
+    signal,
+    onUri,
+    (wallet, loginSignal) =>
+      signInHypersnap(wallet, audience, loginSignal)
+  );
 }
