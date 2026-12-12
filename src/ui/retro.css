@@ -1383,3 +1383,22 @@ html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
   outline: 2px solid currentColor;
   outline-offset: 4px;
 }
+
+/* Reaction publishing follows the active Waystone theme. */
+.reaction-publishing p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.reaction-publishing small,
+.reaction-feedback small {
+  color: var(--ws-text-muted);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.reaction-feedback {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+}

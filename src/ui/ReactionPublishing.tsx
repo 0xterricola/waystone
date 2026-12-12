@@ -1,0 +1,324 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react';
+
+import type { HypersnapSession } from '../auth/hypersnap';
+import type { ReactionTarget } from '../protocol/reactionStateApi';
+import type {
+  createReactionRegistration
+} from '../auth/reactionRegistration';
+
+type Registration =
+  ReturnType<typeof createReactionRegistration>;
+
+type Operation = 'authorize' | 'reaction' | 'revoke';
+
+export function useReactionPublishing(
+  session: HypersnapSession | undefined,
+  profileVisible: boolean
+) {
+  const currentSession = useRef(session);
+
+  const registration = useRef<Registration | null>(null);
+
+  const pending = useRef<{
+    controller: AbortController;
+    operation: Operation;
+  } | null>(null);
+
+  const [phase, setPhase] = useState('disabled');
+  const [busy, setBusy] = useState<Operation | null>(null);
+  const [message, setMessage] = useState('');
+  const [qr, setQr] = useState('');
+  const [actor, setActor] = useState<string | null>(null);
+
+  function refresh(): void {
+    setPhase(
+      registration.current?.getState().phase ?? 'disabled'
+    );
+  }
+
+  useLayoutEffect(() => {
+    currentSession.current = session;
+
+    if (pending.current?.operation !== 'revoke') {
+      pending.current?.controller.abort();
+    }
+
+    refresh();
+  }, [session]);
+
+  useLayoutEffect(() => {
+    if (!profileVisible &&
+        pending.current?.operation === 'authorize') {
+      pending.current.controller.abort();
+    }
+  }, [profileVisible]);
+
+  useEffect(() => {
+    if (phase === 'disabled' || phase === 'closed') return;
+
+    const timer = setInterval(refresh, 1000);
+
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener(
+        'visibilitychange', refresh
+      );
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    return () => {
+      pending.current?.controller.abort();
+      registration.current?.cancelReaction();
+    };
+  }, []);
+
+  async function run(
+    operation: Operation,
+    action: (signal: AbortSignal) => Promise<void>
+  ): Promise<void> {
+    if (pending.current) return;
+
+    const controller = new AbortController();
+
+    pending.current = { controller, operation };
+
+    setBusy(operation);
+    setMessage('');
+    setQr('');
+
+    try {
+      await action(controller.signal);
+    } catch (error) {
+      setMessage(
+        controller.signal.aborted
+          ? 'Cancelled. Remote outcome may require verification.'
+          : error instanceof Error
+            ? error.message
+            : 'Publishing operation failed'
+      );
+    } finally {
+      if (pending.current?.controller === controller) {
+        pending.current = null;
+        setBusy(null);
+        setQr('');
+        refresh();
+      }
+    }
+  }
+
+  function cancel(): void {
+    pending.current?.controller.abort();
+  }
+
+  function authorize(): Promise<void> {
+    const expected = currentSession.current;
+
+    if (!expected) return Promise.resolve();
+
+    return run('authorize', async signal => {
+      const [module, qrCode] = await Promise.all([
+        import('../auth/reactionRegistration'),
+        import('qrcode')
+      ]);
+
+      signal.throwIfAborted();
+
+      if (currentSession.current !== expected) {
+        throw new Error('Publishing identity changed');
+      }
+
+      if (!registration.current) {
+        registration.current =
+          module.createReactionRegistration(
+            () => currentSession.current
+          );
+      }
+
+      setActor(expected.identity.fid);
+
+      await registration.current.register(
+        signal,
+        uri => {
+          void qrCode.default.toDataURL(uri, {
+            width: 240,
+            margin: 2,
+            errorCorrectionLevel: 'M'
+          }).then(image => {
+            if (!signal.aborted &&
+                pending.current?.controller.signal === signal) {
+              setQr(image);
+            }
+          }).catch(() => {
+            if (!signal.aborted) cancel();
+          });
+        }
+      );
+
+      signal.throwIfAborted();
+
+      setMessage('Hypersnap publishing authorized.');
+    });
+  }
+
+  function setLike(
+    target: ReactionTarget,
+    liked: boolean
+  ): Promise<void> {
+    const snapshot = { ...target };
+
+    return run('reaction', async signal => {
+      const active = registration.current;
+
+      if (!active?.canPublish()) {
+        throw new Error(
+          'Enable Hypersnap publishing in Player Profile'
+        );
+      }
+
+      const result = await active.setLike(
+        snapshot, liked, signal
+      );
+
+      setMessage(
+        result.status === 'unchanged'
+          ? liked
+            ? 'Already liked.'
+            : 'Already unliked.'
+          : liked
+            ? 'Like confirmed on both nodes.'
+            : 'Like absence confirmed on both nodes.'
+      );
+    });
+  }
+
+  function revoke(): Promise<void> {
+    return run('revoke', async signal => {
+      if (!registration.current) {
+        throw new Error('No publishing authorization');
+      }
+
+      await registration.current.revoke(signal);
+
+      setMessage('Signer absence confirmed on both nodes.');
+      setActor(null);
+    });
+  }
+
+  return {
+    phase,
+    busy,
+    message,
+    qr,
+    actor,
+    connected: session !== undefined,
+    authorize,
+    setLike,
+    revoke,
+    cancel
+  };
+}
+
+export type ReactionPublishing =
+  ReturnType<typeof useReactionPublishing>;
+
+export function ReactionPublishingPanel({
+  publishing
+}: {
+  publishing: ReactionPublishing;
+}) {
+  const {
+    phase, busy, message, actor, connected, qr,
+    authorize, revoke, cancel
+  } = publishing;
+
+  const available = phase === 'disabled' ||
+    phase === 'closed';
+
+  const recoverable = phase === 'active' ||
+    phase === 'uncertain';
+
+  return (
+    <section className="player-identity reaction-publishing">
+      <h3>Hypersnap Publishing</h3>
+
+      <p role="status">
+        {busy
+          ? `${busy.toUpperCase()} · PENDING`
+          : phase.toUpperCase()}
+        {actor && ` · FID ${actor}`}
+      </p>
+
+      {available && !busy && (
+        <button
+          className="pause-item"
+          disabled={!connected}
+          onClick={() => void authorize()}
+        >
+          Enable publishing
+        </button>
+      )}
+
+      {qr && busy === 'authorize' && (
+        <img
+          className="player-signin-qr"
+          src={qr}
+          alt="Publishing authorization wallet QR code"
+        />
+      )}
+
+      {busy === 'authorize' && (
+        <small>
+          Connect your wallet and approve the two
+          reaction authorization signatures.
+        </small>
+      )}
+
+      {busy && (
+        <button
+          className="pause-item"
+          onClick={cancel}
+        >
+          Cancel pending operation
+        </button>
+      )}
+
+      {recoverable && !busy && (
+        <button
+          className="pause-item"
+          onClick={() => void revoke()}
+        >
+          {phase === 'uncertain'
+            ? 'Reconcile / revoke signer'
+            : 'Revoke publishing signer'}
+        </button>
+      )}
+
+      {phase === 'uncertain' && (
+        <small role="alert">
+          Publishing disabled. Remote signer state
+          remains unresolved.
+        </small>
+      )}
+
+      {message && <small role="status">{message}</small>}
+
+      <small>
+        Separate wallet approval. One-hour local limit.
+        Reaction-only key, held in memory.
+        Protocol scope permits likes and recasts;
+        Waystone currently exposes likes only.
+        Closing this page can prevent remote revocation.
+      </small>
+    </section>
+  );
+}

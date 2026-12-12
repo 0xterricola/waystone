@@ -11,6 +11,11 @@ import {
 } from './auth/activationGuard';
 import { FarcasterSignIn } from './ui/FarcasterSignIn';
 import { HypersnapSignIn } from './ui/HypersnapSignIn';
+import {
+  useReactionPublishing,
+  ReactionPublishingPanel,
+  type ReactionPublishing
+} from './ui/ReactionPublishing';
 import type { HypersnapSession } from './auth/hypersnap';
 import type { FarcasterSession } from './auth/farcaster';
 import { useCallback as useAuthCallback } from 'react';
@@ -194,12 +199,14 @@ function scrollReader(delta: number): boolean {
 }
 
 function Reader({
+  publishing,
   cartridge,
   onEject,
   controller,
   paused,
   includeLiveReplies
 }: {
+  publishing: ReactionPublishing;
   includeLiveReplies: boolean;
   cartridge: Cartridge | 'live';
   onEject: () => void;
@@ -278,6 +285,7 @@ function Reader({
 
   const [interactionOpen, setInteractionOpen] = useState(false);
   const [interactionSelection, setInteractionSelection] = useState(0);
+  const reactionTarget = useRef<Cast | null>(null);
   const [character, setCharacter] = useState<Cast | null>(null);
   const [personalWorld, setPersonalWorld] =
     useState<Cast | null>(null);
@@ -455,6 +463,29 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
+    if (selection === 3 || selection === 4) {
+      const target = reactionTarget.current;
+
+      if (
+        paused ||
+        !target ||
+        publishing.busy ||
+        publishing.phase !== 'active' ||
+        !publishing.connected ||
+        !Number.isSafeInteger(target.fid) ||
+        target.fid <= 0
+      ) {
+        return;
+      }
+
+      void publishing.setLike({
+        fid: String(target.fid),
+        hash: target.hash
+      }, selection === 3);
+
+      return;
+    }
+
     if (!interactionTarget) return;
 
     if (selection === 0) {
@@ -508,8 +539,8 @@ function Reader({
         selectInteraction(interactionSelection);
       } else if (action === 'next' || action === 'previous') {
         const available = conversationAvailable
-          ? [0, 1, 2]
-          : [0, 2];
+          ? [0, 1, 2, 3, 4]
+          : [0, 2, 3, 4];
 
         setInteractionSelection(current => {
           const index = available.indexOf(current);
@@ -527,6 +558,7 @@ function Reader({
     if (action === 'explore') {
       if (!interactionTarget) return;
 
+      reactionTarget.current = interactionTarget;
       setInteractionSelection(0);
       setInteractionOpen(true);
       return;
@@ -632,7 +664,7 @@ function Reader({
     conversationPath, feedAnchor,
     branchPreview, replyPreview,
     character, interactionOpen, interactionSelection,
-    personalWorld, world, worldIndex
+    personalWorld, world, worldIndex, publishing
   ]);
 
   if (personalWorld) {
@@ -702,7 +734,8 @@ function Reader({
           INTERACT
         </small>
 
-        {interactionOptions.map((option, i) => (
+        {[...interactionOptions, 'Like cast', 'Unlike cast']
+          .map((option, i) => (
           <button
             key={option}
             className={
@@ -710,7 +743,15 @@ function Reader({
                 ? 'interaction-option selected'
                 : 'interaction-option'
             }
-            disabled={i === 1 && !conversationAvailable}
+            disabled={
+              (i === 1 && !conversationAvailable) ||
+              (i >= 3 && (
+                publishing.phase !== 'active' ||
+                !publishing.connected ||
+                !!publishing.busy ||
+                !reactionTarget.current
+              ))
+            }
             onClick={() => selectInteraction(i)}
           >
             <span>
@@ -727,6 +768,30 @@ function Reader({
             )}
           </button>
         ))}
+
+        <section className="reaction-feedback">
+          <small>
+            Target: #{reactionTarget.current?.fid}
+            {' · '}
+            {reactionTarget.current?.hash.slice(0, 12)}
+          </small>
+
+          <small>
+            {publishing.phase === 'active'
+              ? `Acting as Hypersnap #${publishing.actor}`
+              : 'Enable publishing in Player Profile'}
+          </small>
+
+          {publishing.busy === 'reaction' && (
+            <small role="status">
+              Confirming reaction…
+            </small>
+          )}
+
+          {publishing.message && (
+            <small role="status">{publishing.message}</small>
+          )}
+        </section>
 
         <p className="gamepad-hints">
           D-pad Navigate · ✕ Select · ○ Cancel
@@ -1030,6 +1095,14 @@ function App() {
     useState(() =>
       emptyPlayerSessions<FarcasterSession | HypersnapSession>()
     );
+
+  const hypersnapAccount =
+    playerSessions.accounts.hypersnap;
+
+  const publishing = useReactionPublishing(
+    hypersnapAccount as HypersnapSession | undefined,
+    paused && playerOpen && !signingIn
+  );
 
   const completeSignIn = useAuthCallback(
     (session: FarcasterSession | HypersnapSession) => {
@@ -1961,6 +2034,7 @@ function App() {
 
       {active ? (
         <Reader
+          publishing={publishing}
           includeLiveReplies={includeLiveReplies}
           cartridge={active}
           onEject={() => setActive(null)}
@@ -2434,10 +2508,22 @@ function App() {
 
                 <small>
                   Primary identity is your preferred account
-                  for future supported interactions.
+                  for supported interactions.
+                  Publishing currently uses the explicitly
+                  authorized Hypersnap identity only.
                 </small>
 
-                <p>Mode: Read-only</p>
+                <ReactionPublishingPanel
+                  publishing={publishing}
+                />
+
+                <p>
+                  Mode: {
+                    publishing.phase === 'active'
+                      ? 'Hypersnap reactions enabled'
+                      : 'Read-only'
+                  }
+                </p>
                 <p>Presence: Invisible</p>
               </>
             )}
