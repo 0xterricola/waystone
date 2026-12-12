@@ -1,0 +1,89 @@
+# Reaction authorization lifecycle
+
+Status: implementation in progress.
+
+## Boundaries
+
+- Identity authentication grants no publishing authority.
+- Initial publishing support targets Hypersnap only.
+- A separate wallet approval registers a fresh Ed25519 key.
+- The private key remains non-exportable and memory-only.
+- Protocol scopes are REACTION_ADD and REACTION_REMOVE.
+- These scopes permit likes and recasts; initial UI permits likes only.
+- Network TTL is a sliding 3600-second window.
+- Local authorization has an absolute maximum lifetime of one hour.
+- Existing account signers must never be modified.
+
+## Registration
+
+1. Require a current Hypersnap identity session.
+2. Resolve custody through both configured registry nodes.
+3. Require the resolved FID to match the identity session.
+4. Generate a fresh posting key.
+5. Obtain agreement on the current user nonce.
+6. Request SignedKeyRequest and KeyAdd wallet signatures.
+7. Recover and verify both custody signatures locally.
+8. Recheck identity, custody, nonce and authorization deadline.
+9. Encode KEY_ADD and sign its message digest.
+10. Submit once to the configured Hypersnap submission node.
+11. Confirm the exact signer on both configured registry nodes.
+12. Activate publishing only after successful confirmation.
+
+## Lifecycle states
+
+- disabled: no publishing authorization
+- authorizing: wallet approval or registration preparation
+- registering: registration submitted, confirmation pending
+- active: confirmed restricted signer, local deadline valid
+- uncertain: registration or revocation outcome unresolved
+- revoking: publishing disabled, remote removal pending
+- closed: local key disposed
+
+## Failure handling
+
+Before submission, failed authorization disposes the pending key.
+
+After submission, network failure or cancellation does not prove
+registration failed. Keep publishing disabled and preserve the
+key in memory for bounded reconciliation or self-revocation.
+
+Never automatically register a replacement key while an earlier
+registration outcome remains unresolved.
+
+Node absence immediately after submission is not sufficient to
+rule out delayed registration.
+
+## Revocation
+
+1. Disable publishing immediately.
+2. Block new reaction operations.
+3. Obtain the current requester nonce from both nodes.
+4. Encode KEY_REMOVE for the exact locally generated key.
+5. Sign with that same Ed25519 key.
+6. Submit once.
+7. Require explicit signer absence on both nodes.
+8. Dispose the local key.
+
+If remote removal cannot be confirmed, report the unresolved
+state. Local disposal must never be described as remote revocation.
+
+Browser termination can prevent remote cleanup. The protocol TTL
+limits inactivity, not absolute registration lifetime.
+
+## Trust model
+
+Dual-node agreement is node-attested evidence, not a consensus
+proof or independently verified current custody state.
+
+No automatic cross-network submission, identity fallback,
+transaction requests or recovery phrase import.
+
+## Release gates
+
+- Offline lifecycle and cancellation tests.
+- Independent KEY_ADD and KEY_REMOVE wire verification.
+- Reaction target and state confirmation.
+- Controller-accessible authorization and revocation UI.
+- Full authentication and reader regression.
+- Production wallet compatibility validation.
+- Explicitly approved live registration, reaction and revocation.
