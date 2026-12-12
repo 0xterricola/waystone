@@ -159,6 +159,12 @@ function fixture(options = {}) {
       },
 
       reactions: {
+        async getReaction(fid, target, kind) {
+          assert.equal(kind, 'recast');
+
+          return this.getLike(fid, target);
+        },
+
         async getLike(fid, target) {
           reactionReads++;
 
@@ -270,6 +276,14 @@ function fixture(options = {}) {
             assert.equal(data[0], 8);
             assert.ok([3, 4].includes(data[1]));
 
+            const fields = decodeReactionFields(data);
+            const body = decodeReactionFields(fields.get(7));
+
+            assert.equal(
+              body.get(1),
+              options.expectedReactionKind ?? 1
+            );
+
             submittedReaction = data[1] === 3
               ? {
                   liked: true,
@@ -343,6 +357,18 @@ function fixture(options = {}) {
     get confirmationReads() { return confirmationReads; },
     get pollingDelays() { return pollingDelays; },
     get reactionReads() { return reactionReads; },
+    setRecast(recast, signal = new AbortController().signal) {
+      reactionSubmission = true;
+
+      return registration.setRecast(
+        {
+          fid: '4167',
+          hash: '0x' + 'ab'.repeat(20)
+        },
+        recast,
+        signal
+      );
+    },
     setLike(liked, signal = new AbortController().signal) {
       reactionSubmission = true;
 
@@ -994,4 +1020,144 @@ test('cancellation after dispatch preserves uncertainty', async () => {
   assert.equal(f.registration.canPublish(), false);
   assert.equal(f.registration.getState().phase, 'uncertain');
   assert.equal(f.key.disposed, false);
+});
+
+
+function decodeReactionFields(bytes) {
+  const fields = new Map();
+  let offset = 0;
+
+  while (offset < bytes.length) {
+    const tag = readVarint(bytes, offset);
+    offset = tag.end;
+
+    const field = Math.floor(tag.value / 8);
+    const wire = tag.value % 8;
+
+    const value = readVarint(bytes, offset);
+    offset = value.end;
+
+    if (wire === 0) {
+      fields.set(field, value.value);
+    } else if (wire === 2) {
+      const end = offset + value.value;
+      assert.ok(end <= bytes.length);
+      fields.set(field, bytes.slice(offset, end));
+      offset = end;
+    } else {
+      throw new Error('Unexpected reaction wire type');
+    }
+  }
+
+  return fields;
+}
+
+test('recast confirms exact submitted hash and wire kind', async () => {
+  const f = fixture({ expectedReactionKind: 2 });
+
+  await f.run();
+
+  const result = await f.setRecast(true);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.evidence, 'matching-active-recast');
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('undo recast confirms observed absence', async () => {
+  const f = fixture({
+    expectedReactionKind: 2,
+    initialLike: {
+      liked: true,
+      timestamp: Math.floor(NOW / 1000) - 1609459260,
+      hash: '0x' + 'cd'.repeat(20),
+      signer: '0x' + 'ef'.repeat(32)
+    }
+  });
+
+  await f.run();
+
+  const result = await f.setRecast(false);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.evidence, 'observed-recast-absence');
+  assert.equal(f.submissions, 2);
+});
+
+test('already absent recast performs no write', async () => {
+  const f = fixture({ expectedReactionKind: 2 });
+
+  await f.run();
+
+  assert.equal(
+    (await f.setRecast(false)).status,
+    'unchanged'
+  );
+
+  assert.equal(f.submissions, 1);
+});
+
+test('likes and recasts share one operation lock', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.setLike(true);
+
+  await assert.rejects(
+    f.setRecast(true),
+    /already pending/
+  );
+
+  await pending;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('recast without authorization performs no write', async () => {
+  const f = fixture();
+
+  await assert.rejects(
+    f.setRecast(true),
+    /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 0);
+});
+
+test('unconfirmed recast blocks all publishing', async () => {
+  const f = fixture({
+    expectedReactionKind: 2,
+    reactionUnconfirmed: true
+  });
+
+  await f.run();
+
+  await assert.rejects(f.setRecast(true));
+
+  assert.equal(f.registration.getState().phase, 'uncertain');
+  assert.equal(f.registration.canPublish(), false);
+
+  await assert.rejects(
+    f.setLike(true),
+    /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+test('recast cancellation before dispatch prevents writes', async () => {
+  const f = fixture({ expectedReactionKind: 2 });
+
+  await f.run();
+
+  const pending = f.setRecast(true);
+
+  assert.equal(f.registration.cancelReaction(), true);
+
+  await assert.rejects(pending);
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
 });

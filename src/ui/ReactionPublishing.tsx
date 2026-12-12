@@ -170,8 +170,9 @@ export function useReactionPublishing(
     });
   }
 
-  function setLike(
+  function setReaction(
     target: ReactionTarget,
+    kind: 'like' | 'recast',
     liked: boolean
   ): Promise<void> {
     const snapshot = { ...target };
@@ -185,20 +186,38 @@ export function useReactionPublishing(
         );
       }
 
-      const result = await active.setLike(
-        snapshot, liked, signal
+      const result = await (
+        kind === 'like'
+          ? active.setLike(snapshot, liked, signal)
+          : active.setRecast(snapshot, liked, signal)
       );
+
+      const label = kind === 'like' ? 'Like' : 'Recast';
 
       setMessage(
         result.status === 'unchanged'
           ? liked
-            ? 'Already liked.'
-            : 'Already unliked.'
+            ? `${label} already present.`
+            : `${label} already absent.`
           : liked
-            ? 'Like confirmed on both nodes.'
-            : 'Like absence confirmed on both nodes.'
+            ? `${label} confirmed on both nodes.`
+            : `${label} absence confirmed on both nodes.`
       );
     });
+  }
+
+  function setLike(
+    target: ReactionTarget,
+    liked: boolean
+  ): Promise<void> {
+    return setReaction(target, 'like', liked);
+  }
+
+  function setRecast(
+    target: ReactionTarget,
+    recast: boolean
+  ): Promise<void> {
+    return setReaction(target, 'recast', recast);
   }
 
   function revoke(): Promise<void> {
@@ -223,6 +242,7 @@ export function useReactionPublishing(
     connected: session !== undefined,
     authorize,
     setLike,
+    setRecast,
     revoke,
     cancel
   };
@@ -315,8 +335,7 @@ export function ReactionPublishingPanel({
       <small>
         Separate wallet approval. One-hour local limit.
         Reaction-only key, held in memory.
-        Protocol scope permits likes and recasts;
-        Waystone currently exposes likes only.
+        Supports likes, unlikes, recasts and undo recast.
         Closing this page can prevent remote revocation.
       </small>
     </section>

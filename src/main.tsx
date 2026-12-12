@@ -463,7 +463,7 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
-    if (selection === 3 || selection === 4) {
+    if (selection >= 3 && selection <= 6) {
       const target = reactionTarget.current;
 
       if (
@@ -478,10 +478,20 @@ function Reader({
         return;
       }
 
-      void publishing.setLike({
+      const selectedTarget = {
         fid: String(target.fid),
         hash: target.hash
-      }, selection === 3);
+      };
+
+      if (selection <= 4) {
+        void publishing.setLike(
+          selectedTarget, selection === 3
+        );
+      } else {
+        void publishing.setRecast(
+          selectedTarget, selection === 5
+        );
+      }
 
       return;
     }
@@ -539,8 +549,8 @@ function Reader({
         selectInteraction(interactionSelection);
       } else if (action === 'next' || action === 'previous') {
         const available = conversationAvailable
-          ? [0, 1, 2, 3, 4]
-          : [0, 2, 3, 4];
+          ? [0, 1, 2, 3, 4, 5, 6]
+          : [0, 2, 3, 4, 5, 6];
 
         setInteractionSelection(current => {
           const index = available.indexOf(current);
@@ -734,7 +744,13 @@ function Reader({
           INTERACT
         </small>
 
-        {[...interactionOptions, 'Like cast', 'Unlike cast']
+        {[
+          ...interactionOptions,
+          'Like cast',
+          'Unlike cast',
+          'Recast',
+          'Undo recast'
+        ]
           .map((option, i) => (
           <button
             key={option}
