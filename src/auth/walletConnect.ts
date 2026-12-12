@@ -314,3 +314,28 @@ export async function signInWithWalletConnect(
       signInHypersnap(wallet, audience, loginSignal)
   );
 }
+
+export async function approveReactionKeyWithWalletConnect(
+  input: import('./reactionAuthorization').AuthorizationInput,
+  signal: AbortSignal,
+  onUri: (uri: string) => void
+) {
+  signal.throwIfAborted();
+
+  const snapshot = { ...input };
+
+  const { approveReactionKey } =
+    await import('./reactionWallet');
+
+  signal.throwIfAborted();
+
+  return withRestrictedWallet(
+    'eth_signTypedData_v4',
+    signal,
+    onUri,
+    (wallet, approvalSignal) =>
+      approveReactionKey(
+        wallet, snapshot, approvalSignal
+      )
+  );
+}
