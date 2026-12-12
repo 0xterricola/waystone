@@ -23,7 +23,8 @@ export function createReactionSignerApi(
   async function read(
     node: typeof NODES[number],
     path: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    allowAbsent = false
   ): Promise<unknown> {
     signal.throwIfAborted();
 
@@ -46,6 +47,32 @@ export function createReactionSignerApi(
 
     requestSignal.throwIfAborted();
 
+    if (allowAbsent && response.status === 400) {
+      const payload = await readRegistryResponse(
+        response, requestSignal
+      );
+
+      if (
+        payload &&
+        typeof payload === 'object' &&
+        !Array.isArray(payload)
+      ) {
+        const data = payload as Record<string, unknown>;
+
+        if (
+          data.error === 'Failed to get signer' &&
+          typeof data.error_detail === 'string' &&
+          data.error_detail.startsWith(
+            'status: NotFound, message: "Active signer not found",'
+          )
+        ) {
+          return null;
+        }
+      }
+
+      throw new Error('Unrecognized signer absence response');
+    }
+
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
       throw new Error(
@@ -53,9 +80,19 @@ export function createReactionSignerApi(
       );
     }
 
-    return readRegistryResponse(
+    const payload = await readRegistryResponse(
       response, requestSignal
     );
+
+    if (allowAbsent && (
+      !payload ||
+      typeof payload !== 'object' ||
+      Array.isArray(payload)
+    )) {
+      throw new Error('Invalid signer lookup response');
+    }
+
+    return payload;
   }
 
   async function getNonces(
@@ -122,8 +159,34 @@ export function createReactionSignerApi(
     };
   }
 
+  async function confirmSignerAbsent(
+    fid: string,
+    publicKey: string,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    signerNoncePath(fid);
+
+    if (!/^0x[0-9a-f]{64}$/.test(publicKey)) {
+      throw new Error('Invalid signer public key');
+    }
+
+    const path =
+      `/v1/signer?fid=${fid}&signer=${publicKey}`;
+
+    const results = await Promise.all(
+      NODES.map(node =>
+        read(node, path, signal, true)
+      )
+    );
+
+    signal.throwIfAborted();
+
+    return results.every(result => result === null);
+  }
+
   return Object.freeze({
     getNonces,
-    confirmSigner
+    confirmSigner,
+    confirmSignerAbsent
   });
 }

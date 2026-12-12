@@ -287,3 +287,125 @@ test('invalid lookup input performs no requests', async () => {
 
   assert.equal(calls, 0);
 });
+
+const explicitAbsent = {
+  error: 'Failed to get signer',
+  error_detail:
+    'status: NotFound, message: "Active signer not found", ' +
+    'details: [], metadata: MetadataMap { headers: {} }'
+};
+
+test('explicit absence on both nodes is confirmed', async () => {
+  let calls = 0;
+
+  const api = createReactionSignerApi(async () => {
+    calls++;
+    return json(explicitAbsent, 400);
+  });
+
+  assert.equal(
+    await api.confirmSignerAbsent(
+      expected.fid, expected.publicKey, signal()
+    ),
+    true
+  );
+
+  assert.equal(calls, 2);
+});
+
+test('existing signer on either node prevents absence confirmation', async () => {
+  for (const activeNode of ['haatz', 'imgnai']) {
+    const api = createReactionSignerApi(async url =>
+      url.includes(activeNode)
+        ? json({ signer })
+        : json(explicitAbsent, 400)
+    );
+
+    assert.equal(
+      await api.confirmSignerAbsent(
+        expected.fid, expected.publicKey, signal()
+      ),
+      false
+    );
+  }
+});
+
+test('generic HTTP 400 cannot establish absence', async () => {
+  const api = createReactionSignerApi(async () =>
+    json({ error: 'Invalid query' }, 400)
+  );
+
+  await assert.rejects(
+    api.confirmSignerAbsent(
+      expected.fid, expected.publicKey, signal()
+    ),
+    /Unrecognized/
+  );
+});
+
+test('unavailable nodes cannot establish absence', async () => {
+  for (const status of [404, 429, 500, 503]) {
+    const api = createReactionSignerApi(async () =>
+      json(explicitAbsent, status)
+    );
+
+    await assert.rejects(
+      api.confirmSignerAbsent(
+        expected.fid, expected.publicKey, signal()
+      )
+    );
+  }
+});
+
+test('successful null response cannot establish absence', async () => {
+  const api = createReactionSignerApi(async () =>
+    json(null)
+  );
+
+  await assert.rejects(
+    api.confirmSignerAbsent(
+      expected.fid, expected.publicKey, signal()
+    ),
+    /Invalid signer lookup/
+  );
+});
+
+test('invalid absence lookup performs no requests', async () => {
+  let calls = 0;
+
+  const api = createReactionSignerApi(async () => {
+    calls++;
+    return json(explicitAbsent, 400);
+  });
+
+  await assert.rejects(
+    api.confirmSignerAbsent(
+      '21024&fid=42', expected.publicKey, signal()
+    )
+  );
+
+  await assert.rejects(
+    api.confirmSignerAbsent(
+      expected.fid, '0x1234', signal()
+    )
+  );
+
+  assert.equal(calls, 0);
+});
+
+test('cancelled absence verification cannot succeed', async () => {
+  const controller = new AbortController();
+
+  const api = createReactionSignerApi(async () => {
+    controller.abort();
+    return json(explicitAbsent, 400);
+  });
+
+  await assert.rejects(
+    api.confirmSignerAbsent(
+      expected.fid,
+      expected.publicKey,
+      controller.signal
+    )
+  );
+});
