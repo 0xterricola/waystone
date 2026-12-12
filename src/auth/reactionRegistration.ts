@@ -29,7 +29,15 @@ import {
 
 import { nextSignerNonce } from './reactionSignerState';
 import { signMessageEnvelope } from '../protocol/signedEnvelope';
-import { farcasterTimestamp } from '../protocol/reactionMessage';
+import {
+  farcasterTimestamp,
+  encodeLikeMessageData
+} from '../protocol/reactionMessage';
+
+import {
+  createReactionStateApi,
+  type ReactionTarget
+} from '../protocol/reactionStateApi';
 import type { HypersnapSession } from './hypersnap';
 
 const LOCAL_LIFETIME = 3600_000;
@@ -44,6 +52,8 @@ export interface RegistrationDependencies {
   readonly submission: ReturnType<typeof createReactionSubmission>;
   readonly approve: Approval;
   readonly now: () => number;
+  readonly reactions:
+    ReturnType<typeof createReactionStateApi>;
   readonly reconciliation:
     ReturnType<typeof createReactionReconciliation>;
 }
@@ -59,6 +69,7 @@ export function createReactionRegistration(
     submission: createReactionSubmission(),
     approve: approveReactionKeyWithWalletConnect,
     now: Date.now,
+    reactions: createReactionStateApi(),
     reconciliation: createReactionReconciliation(),
     ...overrides
   };
@@ -73,6 +84,8 @@ export function createReactionRegistration(
   let registeredFid: string | null = null;
   let registrationNonce: number | null = null;
   let registrationConfirmed = false;
+  let reactionPending = false;
+  let lastReactionTimestamp = 0;
 
   function advance(event: LifecycleEvent): void {
     state = advanceReactionLifecycle(state, event);
@@ -192,6 +205,7 @@ export function createReactionRegistration(
     registeredFid = fid;
     registrationNonce = null;
     registrationConfirmed = false;
+    lastReactionTimestamp = 0;
 
     recoveryDeadline =
       startedAt + LOCAL_LIFETIME + RECOVERY_GRACE;
@@ -367,6 +381,10 @@ export function createReactionRegistration(
   async function revoke(signal: AbortSignal) {
     signal.throwIfAborted();
 
+    if (reactionPending) {
+      throw new Error('Reaction operation still pending');
+    }
+
     getState();
 
     if (
@@ -515,6 +533,171 @@ export function createReactionRegistration(
     }
   }
 
+  async function setLike(
+    target: ReactionTarget,
+    liked: boolean,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+
+    if (typeof liked !== 'boolean') {
+      throw new Error('Invalid desired reaction state');
+    }
+
+    if (reactionPending) {
+      throw new Error('Reaction operation already pending');
+    }
+
+    if (!canPublish()) {
+      throw new Error('Reaction authorization inactive');
+    }
+
+    const postingKey = key;
+    const session = boundSession;
+    const fid = registeredFid;
+    const nonce = registrationNonce;
+
+    if (!postingKey || !session ||
+        !fid || nonce === null) {
+      throw new Error('Missing active reaction credentials');
+    }
+
+    const generation = state.generation;
+    const snapshot = Object.freeze({
+      fid: target.fid,
+      hash: target.hash.toLowerCase()
+    });
+
+    const operationSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(120_000)
+    ]);
+
+    function guard(): number {
+      operationSignal.throwIfAborted();
+
+      if (
+        state.generation !== generation ||
+        key !== postingKey ||
+        !canPublish() ||
+        currentSession() !== session ||
+        session!.identity.fid !== fid
+      ) {
+        throw new Error('Reaction authorization changed or expired');
+      }
+
+      return clock();
+    }
+
+    reactionPending = true;
+
+    let dispatched = false;
+
+    try {
+      guard();
+
+      const previous = await deps.reactions.getLike(
+        fid, snapshot, operationSignal
+      );
+
+      guard();
+
+      if (previous.liked === liked) {
+        return {
+          status: 'unchanged' as const,
+          liked,
+          target: snapshot
+        };
+      }
+
+      await deps.signers.confirmSigner({
+        fid,
+        publicKey: postingKey.publicKey,
+        nonce
+      }, operationSignal);
+
+      const timestamp = farcasterTimestamp(guard());
+
+      if (
+        timestamp <= lastReactionTimestamp ||
+        (previous.liked &&
+          timestamp <= previous.timestamp)
+      ) {
+        throw new Error('Reaction timestamp conflict');
+      }
+
+      const envelope = await signMessageEnvelope(
+        encodeLikeMessageData({
+          fid,
+          targetFid: snapshot.fid,
+          targetHash: snapshot.hash,
+          operation: liked ? 'add' : 'remove',
+          timestamp
+        }),
+        postingKey
+      );
+
+      guard();
+
+      lastReactionTimestamp = timestamp;
+      dispatched = true;
+
+      const submission = await deps.submission.submit(
+        envelope.bytes, operationSignal
+      );
+
+      guard();
+
+      if (submission.status === 'rejected') {
+        throw new Error('Reaction submission rejected');
+      }
+
+      await deps.reconciliation.confirm(
+        readSignal => {
+          guard();
+
+          return deps.reactions.getLike(
+            fid, snapshot, readSignal
+          );
+        },
+        result => {
+          guard();
+
+          if (!liked) {
+            return result.liked === false;
+          }
+
+          return result.liked &&
+            result.hash === envelope.hash &&
+            result.signer === postingKey!.publicKey &&
+            result.timestamp === timestamp;
+        },
+        operationSignal
+      );
+
+      guard();
+
+      return {
+        status: 'confirmed' as const,
+        liked,
+        target: snapshot,
+        messageHash: envelope.hash,
+        evidence: liked
+          ? 'matching-active-like' as const
+          : 'observed-like-absence' as const
+      };
+    } catch (error) {
+      if (dispatched) {
+        advance({ type: 'fail', generation });
+        retainForRecovery();
+      }
+
+      throw error;
+    } finally {
+      reactionPending = false;
+    }
+  }
+
   function canPublish(): boolean {
     const current = getState();
 
@@ -526,6 +709,7 @@ export function createReactionRegistration(
   return Object.freeze({
     register,
     revoke,
+    setLike,
     getState,
     canPublish
   });

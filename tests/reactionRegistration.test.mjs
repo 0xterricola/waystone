@@ -85,6 +85,8 @@ const { createReactionRegistration } = await import(
       unexpected('createReactionSignerApi'),
     '../protocol/reactionSubmission':
       unexpected('createReactionSubmission'),
+    '../protocol/reactionStateApi':
+      unexpected('createReactionStateApi'),
     './walletConnect':
       unexpected('approveReactionKeyWithWalletConnect'),
     '../protocol/keyMessage':
@@ -117,6 +119,10 @@ function fixture(options = {}) {
   let confirmationReads = 0;
   let pollingDelays = 0;
   let removalPending = false;
+  let reactionReads = 0;
+  let reactionSubmission = false;
+  let activeLike = options.initialLike ?? { liked: false };
+  let submittedReaction;
 
   const session = {
     identity: { network: 'hypersnap', fid: '21024' },
@@ -150,6 +156,30 @@ function fixture(options = {}) {
       async createKey() {
         generatedKey = await createPostingKey();
         return generatedKey;
+      },
+
+      reactions: {
+        async getLike(fid, target) {
+          reactionReads++;
+
+          if (options.reactionReadFailure) {
+            throw new Error('Reaction state unavailable');
+          }
+
+          assert.equal(fid, session.identity.fid);
+
+          if (options.onReactionRead) {
+            options.onReactionRead(reactionReads);
+          }
+
+          if (reactionSubmission &&
+              submittedReaction !== undefined &&
+              !options.reactionUnconfirmed) {
+            return submittedReaction;
+          }
+
+          return activeLike;
+        }
       },
 
       custody: {
@@ -219,6 +249,45 @@ function fixture(options = {}) {
         async submit(bytes) {
           submissions++;
 
+          if (reactionSubmission) {
+            const dataLength = readVarint(bytes, 1);
+            const data = bytes.slice(
+              dataLength.end,
+              dataLength.end + dataLength.value
+            );
+
+            const hashLength = readVarint(
+              bytes, dataLength.end + dataLength.value + 1
+            );
+
+            const hash = '0x' + Buffer.from(
+              bytes.slice(
+                hashLength.end,
+                hashLength.end + hashLength.value
+              )
+            ).toString('hex');
+
+            assert.equal(data[0], 8);
+            assert.ok([3, 4].includes(data[1]));
+
+            submittedReaction = data[1] === 3
+              ? {
+                  liked: true,
+                  hash: options.wrongReactionHash
+                    ? '0x' + '00'.repeat(20)
+                    : hash,
+                  signer: generatedKey.publicKey,
+                  timestamp:
+                    Math.floor(now / 1000) - 1609459200
+                }
+              : { liked: false };
+
+            return {
+              status: options.reactionSubmissionStatus
+                ?? 'accepted'
+            };
+          }
+
           if (submissions > 1 &&
               !options.removalUnconfirmed) {
             removalPending = true;
@@ -273,6 +342,19 @@ function fixture(options = {}) {
     get absenceChecks() { return absenceChecks; },
     get confirmationReads() { return confirmationReads; },
     get pollingDelays() { return pollingDelays; },
+    get reactionReads() { return reactionReads; },
+    setLike(liked, signal = new AbortController().signal) {
+      reactionSubmission = true;
+
+      return registration.setLike(
+        {
+          fid: '4167',
+          hash: '0x' + 'ab'.repeat(20)
+        },
+        liked,
+        signal
+      );
+    },
     removeRemotely() { remoteRemoved = true; },
     revoke(signal = new AbortController().signal) {
       return registration.revoke(signal);
@@ -655,4 +737,200 @@ test('cancellation during removal polling preserves uncertainty', async () => {
   assert.equal(f.absenceChecks, 2);
   assert.equal(f.key.disposed, false);
   assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+function readVarint(bytes, offset) {
+  let value = 0;
+  let multiplier = 1;
+
+  while (offset < bytes.length) {
+    const byte = bytes[offset++];
+
+    value += (byte & 127) * multiplier;
+
+    if (!(byte & 128)) {
+      return { value, end: offset };
+    }
+
+    multiplier *= 128;
+  }
+
+  throw new Error('Invalid test envelope');
+}
+
+test('like execution confirms exact submitted hash', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const result = await f.setLike(true);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.liked, true);
+  assert.equal(result.evidence, 'matching-active-like');
+  assert.match(result.messageHash, /^0x[0-9a-f]{40}$/);
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('unlike execution confirms observed absence', async () => {
+  const f = fixture({
+    initialLike: {
+      liked: true,
+      timestamp: Math.floor(NOW / 1000) - 1609459260,
+      hash: '0x' + 'cd'.repeat(20),
+      signer: '0x' + 'ef'.repeat(32)
+    }
+  });
+
+  await f.run();
+
+  const result = await f.setLike(false);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.liked, false);
+  assert.equal(result.evidence, 'observed-like-absence');
+  assert.equal(f.submissions, 2);
+});
+
+test('unchanged desired state performs no write', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  assert.equal(
+    (await f.setLike(false)).status,
+    'unchanged'
+  );
+
+  assert.equal(f.submissions, 1);
+});
+
+test('inactive authorization cannot submit reactions', async () => {
+  const f = fixture();
+
+  await assert.rejects(
+    f.setLike(true), /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 0);
+});
+
+test('reaction read failure prevents submission', async () => {
+  const f = fixture({ reactionReadFailure: true });
+
+  await f.run();
+
+  await assert.rejects(
+    f.setLike(true), /state unavailable/
+  );
+
+  assert.equal(f.submissions, 1);
+});
+
+test('unknown submission reconciles without retry', async () => {
+  const f = fixture({
+    reactionSubmissionStatus: 'unknown'
+  });
+
+  await f.run();
+
+  assert.equal(
+    (await f.setLike(true)).status,
+    'confirmed'
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+test('different reaction hash cannot confirm submission', async () => {
+  const f = fixture({ wrongReactionHash: true });
+
+  await f.run();
+
+  await assert.rejects(
+    f.setLike(true), /Remote state not confirmed/
+  );
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+test('unconfirmed reaction blocks further publishing', async () => {
+  const f = fixture({ reactionUnconfirmed: true });
+
+  await f.run();
+
+  await assert.rejects(f.setLike(true));
+
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.key.disposed, false);
+  assert.equal(f.submissions, 2);
+});
+
+test('concurrent reaction execution is rejected', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const first = f.setLike(true);
+
+  await assert.rejects(
+    f.setLike(true), /already pending/
+  );
+
+  await first;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('revocation cannot race a pending reaction', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.setLike(true);
+
+  await assert.rejects(
+    f.revoke(), /still pending/
+  );
+
+  await pending;
+});
+
+test('same-second timestamp conflict prevents unlike', async () => {
+  const f = fixture({
+    initialLike: {
+      liked: true,
+      timestamp: Math.floor(NOW / 1000) - 1609459200,
+      hash: '0x' + 'cd'.repeat(20),
+      signer: '0x' + 'ef'.repeat(32)
+    }
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.setLike(false), /timestamp conflict/
+  );
+
+  assert.equal(f.submissions, 1);
+});
+
+test('identity disconnect during reaction read blocks write', async () => {
+  let f;
+
+  f = fixture({
+    onReactionRead: () => f.disconnect()
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.setLike(true), /changed or expired/
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), false);
 });
