@@ -65,6 +65,8 @@ const { createReactionRegistration } = await import(
   compile('../src/auth/reactionRegistration.ts', {
     './reactionAuthorization': auth,
     './reactionLifecycle': lifecycle,
+    './reactionSignerState':
+      compile('../src/auth/reactionSignerState.ts'),
     './postingKey': posting,
     './reactionCustody':
       unexpected('createReactionCustodyVerifier'),
@@ -99,6 +101,8 @@ function fixture(options = {}) {
   let nonceReads = 0;
   let submissions = 0;
   let custodyChecks = 0;
+  let absenceChecks = 0;
+  let remoteRemoved = false;
 
   const session = {
     identity: { network: 'hypersnap', fid: '21024' },
@@ -138,6 +142,16 @@ function fixture(options = {}) {
       },
 
       signers: {
+        async confirmSignerAbsent() {
+          absenceChecks++;
+
+          if (options.absenceFailure) {
+            throw new Error('Registry unavailable');
+          }
+
+          return remoteRemoved;
+        },
+
         async getNonces() {
           nonceReads++;
 
@@ -165,6 +179,11 @@ function fixture(options = {}) {
       submission: {
         async submit(bytes) {
           submissions++;
+
+          if (submissions > 1 &&
+              !options.removalUnconfirmed) {
+            remoteRemoved = true;
+          }
 
           assert.ok(bytes instanceof Uint8Array);
           assert.ok(bytes.length > 0);
@@ -208,6 +227,11 @@ function fixture(options = {}) {
     get key() { return generatedKey; },
     get submissions() { return submissions; },
     get custodyChecks() { return custodyChecks; },
+    get absenceChecks() { return absenceChecks; },
+    removeRemotely() { remoteRemoved = true; },
+    revoke(signal = new AbortController().signal) {
+      return registration.revoke(signal);
+    },
     advance(ms) { now += ms; },
     disconnect() { currentSession = undefined; },
     run(signal = new AbortController().signal) {
@@ -362,4 +386,139 @@ test('pre-aborted registration has no side effects', async () => {
   assert.equal(f.submissions, 0);
   assert.equal(f.key, undefined);
   assert.equal(f.registration.getState().phase, 'disabled');
+});
+
+test('confirmed self-revocation disposes the key', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const result = await f.revoke();
+
+  assert.equal(result.status, 'absent');
+  assert.equal(result.state.phase, 'closed');
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.key.disposed, true);
+  assert.equal(f.submissions, 2);
+  assert.equal(f.absenceChecks, 2);
+});
+
+test('publishing stops immediately during revocation', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.revoke();
+
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.registration.getState().phase, 'revoking');
+
+  await pending;
+});
+
+test('already absent confirmed signer needs no submission', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  f.removeRemotely();
+
+  await f.revoke();
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.key.disposed, true);
+});
+
+test('unconfirmed removal retains recovery key', async () => {
+  const f = fixture({ removalUnconfirmed: true });
+
+  await f.run();
+
+  await assert.rejects(
+    f.revoke(), /removal not confirmed/
+  );
+
+  assert.equal(f.registration.getState().phase, 'uncertain');
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.key.disposed, false);
+
+  await assert.rejects(f.run(), /already pending or active/);
+});
+
+test('registry failure does not establish remote removal', async () => {
+  const f = fixture({ absenceFailure: true });
+
+  await f.run();
+
+  await assert.rejects(f.revoke(), /Registry unavailable/);
+
+  assert.equal(f.registration.getState().phase, 'uncertain');
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.submissions, 1);
+});
+
+test('revocation works after identity disconnect', async () => {
+  const f = fixture();
+
+  await f.run();
+  f.disconnect();
+
+  const result = await f.revoke();
+
+  assert.equal(result.state.phase, 'closed');
+  assert.equal(f.key.disposed, true);
+});
+
+test('unconfirmed registration cannot be closed by absence alone', async () => {
+  const f = fixture({ confirmationFailure: true });
+
+  await assert.rejects(f.run(), /not confirmed/);
+
+  f.removeRemotely();
+
+  await assert.rejects(f.revoke(), /not confirmed/);
+
+  assert.equal(f.registration.getState().phase, 'uncertain');
+  assert.equal(f.absenceChecks, 0);
+  assert.equal(f.key.disposed, false);
+});
+
+test('concurrent revocation is rejected', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const first = f.revoke();
+
+  await assert.rejects(
+    f.revoke(), /No revocable authorization/
+  );
+
+  await first;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('revocation without registration performs no writes', async () => {
+  const f = fixture();
+
+  await assert.rejects(
+    f.revoke(), /No revocable authorization/
+  );
+
+  assert.equal(f.submissions, 0);
+});
+
+test('expired recovery window cannot sign removal', async () => {
+  const f = fixture();
+
+  await f.run();
+  f.advance(4200_000);
+
+  await assert.rejects(
+    f.revoke(), /recovery window expired/
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), false);
 });

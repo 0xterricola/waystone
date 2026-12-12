@@ -19,7 +19,12 @@ import { createReactionCustodyVerifier } from './reactionCustody';
 import { createReactionSignerApi } from './reactionSignerApi';
 import { createReactionSubmission } from '../protocol/reactionSubmission';
 import { approveReactionKeyWithWalletConnect } from './walletConnect';
-import { encodeReactionKeyAdd } from '../protocol/keyMessage';
+import {
+  encodeReactionKeyAdd,
+  encodeReactionKeySelfRemove
+} from '../protocol/keyMessage';
+
+import { nextSignerNonce } from './reactionSignerState';
 import { signMessageEnvelope } from '../protocol/signedEnvelope';
 import { farcasterTimestamp } from '../protocol/reactionMessage';
 import type { HypersnapSession } from './hypersnap';
@@ -59,6 +64,9 @@ export function createReactionRegistration(
   let expirationTimer: ReturnType<typeof setTimeout> | undefined;
   let recoveryDeadline = 0;
   let lastClock = 0;
+  let registeredFid: string | null = null;
+  let registrationNonce: number | null = null;
+  let registrationConfirmed = false;
 
   function advance(event: LifecycleEvent): void {
     state = advanceReactionLifecycle(state, event);
@@ -175,6 +183,9 @@ export function createReactionRegistration(
 
     const generation = state.generation;
     boundSession = session;
+    registeredFid = fid;
+    registrationNonce = null;
+    registrationConfirmed = false;
 
     recoveryDeadline =
       startedAt + LOCAL_LIFETIME + RECOVERY_GRACE;
@@ -277,6 +288,8 @@ export function createReactionRegistration(
 
       checkApproval();
 
+      registrationNonce = approval.nonce;
+
       advance({ type: 'dispatch', generation });
       dispatched = true;
 
@@ -295,6 +308,8 @@ export function createReactionRegistration(
         publicKey: key.publicKey,
         nonce: approval.nonce
       }, operationSignal);
+
+      registrationConfirmed = true;
 
       const confirmedAt = guard();
 
@@ -329,6 +344,141 @@ export function createReactionRegistration(
     }
   }
 
+  async function revoke(signal: AbortSignal) {
+    signal.throwIfAborted();
+
+    getState();
+
+    if (
+      state.phase !== 'active' &&
+      state.phase !== 'uncertain'
+    ) {
+      throw new Error('No revocable authorization');
+    }
+
+    const postingKey = key;
+    const fid = registeredFid;
+    const nonce = registrationNonce;
+
+    if (!postingKey || postingKey.disposed ||
+        !fid || nonce === null) {
+      throw new Error('Local revocation key unavailable');
+    }
+
+    const generation = state.generation;
+
+    advance({ type: 'revoke', generation });
+
+    clearTimeout(expirationTimer);
+    clearTimeout(recoveryTimer);
+
+    const operationSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(120_000)
+    ]);
+
+    function guard(): number {
+      operationSignal.throwIfAborted();
+
+      const current = clock();
+
+      if (
+        state.phase !== 'revoking' ||
+        state.generation !== generation ||
+        key !== postingKey ||
+        postingKey!.disposed ||
+        current >= recoveryDeadline
+      ) {
+        throw new Error('Revocation recovery window expired');
+      }
+
+      return current;
+    }
+
+    try {
+      guard();
+
+      // An uncertain KEY_ADD may still be pending.
+      // Absence alone cannot establish its removal.
+      if (!registrationConfirmed) {
+        await deps.signers.confirmSigner({
+          fid,
+          publicKey: postingKey.publicKey,
+          nonce
+        }, operationSignal);
+
+        guard();
+        registrationConfirmed = true;
+      }
+
+      const absent = await deps.signers.confirmSignerAbsent(
+        fid, postingKey.publicKey, operationSignal
+      );
+
+      guard();
+
+      if (absent) {
+        advance({ type: 'removed', generation });
+        disposeKey();
+
+        return {
+          status: 'absent' as const,
+          state
+        };
+      }
+
+      const nonces = await deps.signers.getNonces(
+        fid, operationSignal
+      );
+
+      const timestamp = farcasterTimestamp(guard());
+
+      const envelope = await signMessageEnvelope(
+        encodeReactionKeySelfRemove({
+          fid,
+          publicKey: postingKey.publicKey,
+          timestamp,
+          deadline: timestamp + 300,
+          nonce: nextSignerNonce(nonces.requester)
+        }),
+        postingKey
+      );
+
+      guard();
+
+      // Submit once. Even an ambiguous transport result
+      // can be reconciled through subsequent reads.
+      await deps.submission.submit(
+        envelope.bytes, operationSignal
+      );
+
+      guard();
+
+      const removed = await deps.signers.confirmSignerAbsent(
+        fid, postingKey.publicKey, operationSignal
+      );
+
+      guard();
+
+      if (!removed) {
+        throw new Error('Remote signer removal not confirmed');
+      }
+
+      advance({ type: 'removed', generation });
+      disposeKey();
+
+      return {
+        status: 'absent' as const,
+        state
+      };
+    } catch (error) {
+      advance({ type: 'fail', generation });
+      retainForRecovery();
+
+      throw error;
+    }
+  }
+
   function canPublish(): boolean {
     const current = getState();
 
@@ -339,6 +489,7 @@ export function createReactionRegistration(
 
   return Object.freeze({
     register,
+    revoke,
     getState,
     canPublish
   });
