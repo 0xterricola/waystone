@@ -1,4 +1,5 @@
 import { identityId } from '../auth/identity';
+import type { ReactionKind } from './reactionMessage';
 import { readRegistryResponse } from '../auth/hypersnapRegistry';
 
 const NODES = Object.freeze([
@@ -86,11 +87,16 @@ export function parseReactionTarget(
   }
 }
 
-export function parseActiveLike(
+export function parseActiveReaction(
   payload: unknown,
   actor: string,
-  expected: ReactionTarget
+  expected: ReactionTarget,
+  kind: ReactionKind
 ): LikeState {
+  if (kind !== 'like' && kind !== 'recast') {
+    throw new Error('Invalid reaction kind');
+  }
+
   const message = object(payload);
   const data = object(message.data);
   const body = object(data.reactionBody);
@@ -100,7 +106,11 @@ export function parseActiveLike(
     data.type !== 'MESSAGE_TYPE_REACTION_ADD' ||
     data.network !== 'FARCASTER_NETWORK_MAINNET' ||
     fid(data.fid) !== actor ||
-    body.type !== 'REACTION_TYPE_LIKE' ||
+    body.type !== (
+      kind === 'like'
+        ? 'REACTION_TYPE_LIKE'
+        : 'REACTION_TYPE_RECAST'
+    ) ||
     fid(target.fid) !== expected.fid ||
     hex(target.hash, 20) !== expected.hash ||
     body.targetUrl !== undefined ||
@@ -127,6 +137,16 @@ export function parseActiveLike(
     signer: hex(message.signer, 32),
     timestamp
   };
+}
+
+export function parseActiveLike(
+  payload: unknown,
+  actor: string,
+  expected: ReactionTarget
+): LikeState {
+  return parseActiveReaction(
+    payload, actor, expected, 'like'
+  );
 }
 
 export function requireLikeAgreement(
@@ -239,11 +259,16 @@ export function createReactionStateApi(
     signal.throwIfAborted();
   }
 
-  async function getLike(
+  async function getReaction(
     actor: string,
     target: ReactionTarget,
+    kind: ReactionKind,
     signal: AbortSignal
   ): Promise<LikeState> {
+    if (kind !== 'like' && kind !== 'recast') {
+      throw new Error('Invalid reaction kind');
+    }
+
     const account = fid(actor);
     const snapshot = targetSnapshot(target);
 
@@ -251,7 +276,7 @@ export function createReactionStateApi(
 
     const path =
       `/v1/reactionById?fid=${account}` +
-      '&reaction_type=Like' +
+      `&reaction_type=${kind === 'like' ? 'Like' : 'Recast'}` +
       `&target_fid=${snapshot.fid}` +
       `&target_hash=${snapshot.hash}`;
 
@@ -263,8 +288,8 @@ export function createReactionStateApi(
 
         return payload === null
           ? { liked: false } as const
-          : parseActiveLike(
-              payload, account, snapshot
+          : parseActiveReaction(
+              payload, account, snapshot, kind
             );
       })
     );
@@ -274,8 +299,17 @@ export function createReactionStateApi(
     return requireLikeAgreement(left, right);
   }
 
+  function getLike(
+    actor: string,
+    target: ReactionTarget,
+    signal: AbortSignal
+  ): Promise<LikeState> {
+    return getReaction(actor, target, 'like', signal);
+  }
+
   return Object.freeze({
     confirmTarget,
+    getReaction,
     getLike
   });
 }

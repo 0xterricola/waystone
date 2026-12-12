@@ -389,3 +389,80 @@ test('oversized responses are rejected', async () => {
     /too large/
   );
 });
+
+test('recast state uses its own query and response enum', async () => {
+  const { api, calls } = fixture({
+    reactionResponse: () => {
+      const value = reaction();
+      value.data.reactionBody.type = 'REACTION_TYPE_RECAST';
+      return json(value);
+    }
+  });
+
+  const state = await api.getReaction(
+    ACTOR, TARGET, 'recast', signal()
+  );
+
+  assert.equal(state.liked, true);
+  assert.equal(state.hash, HASH);
+
+  for (const { url } of calls.slice(2)) {
+    assert.equal(
+      new URL(url).searchParams.get('reaction_type'),
+      'Recast'
+    );
+  }
+});
+
+test('likes cannot masquerade as recasts', async () => {
+  const { api } = fixture();
+
+  await assert.rejects(
+    api.getReaction(ACTOR, TARGET, 'recast', signal()),
+    /Active reaction mismatch/
+  );
+});
+
+test('dual-node recast absence is supported', async () => {
+  const { api } = fixture({
+    reactionResponse: () => json(missing, 400)
+  });
+
+  assert.deepEqual(
+    await api.getReaction(
+      ACTOR, TARGET, 'recast', signal()
+    ),
+    { liked: false }
+  );
+});
+
+test('recast node disagreement fails closed', async () => {
+  const { api } = fixture({
+    reactionResponse: url => {
+      const value = reaction();
+
+      value.data.reactionBody.type =
+        'REACTION_TYPE_RECAST';
+
+      return url.hostname.includes('haatz')
+        ? json(value)
+        : json(missing, 400);
+    }
+  });
+
+  await assert.rejects(
+    api.getReaction(ACTOR, TARGET, 'recast', signal()),
+    /Conflicting reaction state/
+  );
+});
+
+test('invalid reaction kind performs no requests', async () => {
+  const { api, calls } = fixture();
+
+  await assert.rejects(
+    api.getReaction(ACTOR, TARGET, 'reply', signal()),
+    /Invalid reaction kind/
+  );
+
+  assert.equal(calls.length, 0);
+});

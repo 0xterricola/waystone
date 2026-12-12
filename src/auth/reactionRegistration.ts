@@ -31,7 +31,9 @@ import { nextSignerNonce } from './reactionSignerState';
 import { signMessageEnvelope } from '../protocol/signedEnvelope';
 import {
   farcasterTimestamp,
-  encodeLikeMessageData
+  encodeReactionMessageData,
+  requireReactionKind,
+  type ReactionKind
 } from '../protocol/reactionMessage';
 
 import {
@@ -543,12 +545,14 @@ export function createReactionRegistration(
     return true;
   }
 
-  async function setLike(
+  async function setReaction(
     target: ReactionTarget,
+    kind: ReactionKind,
     liked: boolean,
     signal: AbortSignal
   ) {
     signal.throwIfAborted();
+    requireReactionKind(kind);
 
     if (typeof liked !== 'boolean') {
       throw new Error('Invalid desired reaction state');
@@ -610,8 +614,14 @@ export function createReactionRegistration(
     try {
       guard();
 
-      const previous = await deps.reactions.getLike(
-        fid, snapshot, operationSignal
+      const previous = await (
+        kind === 'like'
+          ? deps.reactions.getLike(
+              fid, snapshot, operationSignal
+            )
+          : deps.reactions.getReaction(
+              fid, snapshot, kind, operationSignal
+            )
       );
 
       guard();
@@ -641,13 +651,13 @@ export function createReactionRegistration(
       }
 
       const envelope = await signMessageEnvelope(
-        encodeLikeMessageData({
+        encodeReactionMessageData({
           fid,
           targetFid: snapshot.fid,
           targetHash: snapshot.hash,
           operation: liked ? 'add' : 'remove',
           timestamp
-        }),
+        }, kind),
         postingKey
       );
 
@@ -670,9 +680,13 @@ export function createReactionRegistration(
         readSignal => {
           guard();
 
-          return deps.reactions.getLike(
-            fid, snapshot, readSignal
-          );
+          return kind === 'like'
+            ? deps.reactions.getLike(
+                fid, snapshot, readSignal
+              )
+            : deps.reactions.getReaction(
+                fid, snapshot, kind, readSignal
+              );
         },
         result => {
           guard();
@@ -696,9 +710,13 @@ export function createReactionRegistration(
         liked,
         target: snapshot,
         messageHash: envelope.hash,
-        evidence: liked
-          ? 'matching-active-like' as const
-          : 'observed-like-absence' as const
+        evidence: kind === 'like'
+          ? liked
+            ? 'matching-active-like' as const
+            : 'observed-like-absence' as const
+          : liked
+            ? 'matching-active-recast' as const
+            : 'observed-recast-absence' as const
       };
     } catch (error) {
       if (dispatched) {
@@ -713,6 +731,22 @@ export function createReactionRegistration(
     }
   }
 
+  function setLike(
+    target: ReactionTarget,
+    liked: boolean,
+    signal: AbortSignal
+  ) {
+    return setReaction(target, 'like', liked, signal);
+  }
+
+  function setRecast(
+    target: ReactionTarget,
+    recast: boolean,
+    signal: AbortSignal
+  ) {
+    return setReaction(target, 'recast', recast, signal);
+  }
+
   function canPublish(): boolean {
     const current = getState();
 
@@ -725,6 +759,7 @@ export function createReactionRegistration(
     register,
     revoke,
     setLike,
+    setRecast,
     cancelReaction,
     getState,
     canPublish

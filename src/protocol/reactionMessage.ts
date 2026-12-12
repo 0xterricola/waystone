@@ -2,6 +2,18 @@ const MAX_UINT64 = 18446744073709551615n;
 const MAX_UINT32 = 4294967295;
 const FARCASTER_EPOCH = 1609459200;
 
+export type ReactionKind = 'like' | 'recast';
+
+export function requireReactionKind(
+  kind: ReactionKind
+): ReactionKind {
+  if (kind !== 'like' && kind !== 'recast') {
+    throw new Error('Invalid reaction kind');
+  }
+
+  return kind;
+}
+
 export interface ReactionIntent {
   readonly fid: string;
   readonly targetFid: string;
@@ -88,9 +100,12 @@ export function farcasterTimestamp(
   return timestamp;
 }
 
-export function encodeLikeMessageData(
-  intent: ReactionIntent
+export function encodeReactionMessageData(
+  intent: ReactionIntent,
+  kind: ReactionKind
 ): Uint8Array {
+  requireReactionKind(kind);
+
   const fid = parseFid(intent.fid);
   const targetFid = parseFid(intent.targetFid);
   const hash = parseHash(intent.targetHash);
@@ -112,7 +127,7 @@ export function encodeLikeMessageData(
   ]);
 
   const reaction = Uint8Array.from([
-    ...uint(1, 1n),
+    ...uint(1, kind === 'like' ? 1n : 2n),
     ...bytes(2, target)
   ]);
 
@@ -123,4 +138,11 @@ export function encodeLikeMessageData(
     ...uint(4, 1n),
     ...bytes(7, reaction)
   ]);
+}
+
+
+export function encodeLikeMessageData(
+  intent: ReactionIntent
+): Uint8Array {
+  return encodeReactionMessageData(intent, 'like');
 }
