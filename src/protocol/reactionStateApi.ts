@@ -1,0 +1,281 @@
+import { identityId } from '../auth/identity';
+import { readRegistryResponse } from '../auth/hypersnapRegistry';
+
+const NODES = Object.freeze([
+  'https://haatz.quilibrium.com',
+  'https://hypersnap.imgnai.com'
+] as const);
+
+export interface ReactionTarget {
+  readonly fid: string;
+  readonly hash: string;
+}
+
+export type LikeState =
+  | { readonly liked: false }
+  | {
+      readonly liked: true;
+      readonly hash: string;
+      readonly signer: string;
+      readonly timestamp: number;
+    };
+
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' ||
+      Array.isArray(value)) {
+    throw new Error('Invalid reaction response');
+  }
+
+  return value as Record<string, unknown>;
+}
+
+function fid(value: unknown): string {
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) {
+      throw new Error('Unsafe numeric FID');
+    }
+
+    value = String(value);
+  }
+
+  if (typeof value !== 'string') {
+    throw new Error('Invalid reaction FID');
+  }
+
+  identityId({ network: 'hypersnap', fid: value });
+
+  return value;
+}
+
+function hex(value: unknown, bytes: number): string {
+  if (
+    typeof value !== 'string' ||
+    !new RegExp(
+      `^0x[0-9a-fA-F]{${bytes * 2}}$`
+    ).test(value)
+  ) {
+    throw new Error('Invalid reaction hexadecimal value');
+  }
+
+  return value.toLowerCase();
+}
+
+function targetSnapshot(
+  target: ReactionTarget
+): ReactionTarget {
+  return {
+    fid: fid(target.fid),
+    hash: hex(target.hash, 20)
+  };
+}
+
+export function parseReactionTarget(
+  payload: unknown,
+  expected: ReactionTarget
+): void {
+  const message = object(payload);
+  const data = object(message.data);
+
+  if (
+    data.type !== 'MESSAGE_TYPE_CAST_ADD' ||
+    data.network !== 'FARCASTER_NETWORK_MAINNET' ||
+    fid(data.fid) !== expected.fid ||
+    hex(message.hash, 20) !== expected.hash
+  ) {
+    throw new Error('Reaction target mismatch');
+  }
+}
+
+export function parseActiveLike(
+  payload: unknown,
+  actor: string,
+  expected: ReactionTarget
+): LikeState {
+  const message = object(payload);
+  const data = object(message.data);
+  const body = object(data.reactionBody);
+  const target = object(body.targetCastId);
+
+  if (
+    data.type !== 'MESSAGE_TYPE_REACTION_ADD' ||
+    data.network !== 'FARCASTER_NETWORK_MAINNET' ||
+    fid(data.fid) !== actor ||
+    body.type !== 'REACTION_TYPE_LIKE' ||
+    fid(target.fid) !== expected.fid ||
+    hex(target.hash, 20) !== expected.hash ||
+    body.targetUrl !== undefined ||
+    message.hashScheme !== 'HASH_SCHEME_BLAKE3' ||
+    message.signatureScheme !== 'SIGNATURE_SCHEME_ED25519'
+  ) {
+    throw new Error('Active reaction mismatch');
+  }
+
+  const timestamp = data.timestamp;
+
+  if (
+    typeof timestamp !== 'number' ||
+    !Number.isInteger(timestamp) ||
+    timestamp <= 0 ||
+    timestamp > 4294967295
+  ) {
+    throw new Error('Invalid reaction timestamp');
+  }
+
+  return {
+    liked: true,
+    hash: hex(message.hash, 20),
+    signer: hex(message.signer, 32),
+    timestamp
+  };
+}
+
+export function requireLikeAgreement(
+  left: LikeState,
+  right: LikeState
+): LikeState {
+  if (!left.liked && !right.liked) {
+    return { liked: false };
+  }
+
+  if (
+    left.liked &&
+    right.liked &&
+    left.hash === right.hash &&
+    left.signer === right.signer &&
+    left.timestamp === right.timestamp
+  ) {
+    return { ...left };
+  }
+
+  throw new Error('Conflicting reaction state');
+}
+
+export function createReactionStateApi(
+  transport: typeof fetch = fetch
+) {
+  async function read(
+    node: typeof NODES[number],
+    path: string,
+    signal: AbortSignal,
+    allowAbsent = false
+  ): Promise<unknown> {
+    signal.throwIfAborted();
+
+    const requestSignal = AbortSignal.any([
+      signal,
+      AbortSignal.timeout(20000)
+    ]);
+
+    const response = await transport(node + path, {
+      method: 'GET',
+      signal: requestSignal,
+      credentials: 'omit',
+      redirect: 'error',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      headers: { Accept: 'application/json' }
+    });
+
+    if (allowAbsent && response.status === 400) {
+      const payload = object(
+        await readRegistryResponse(
+          response, requestSignal
+        )
+      );
+
+      requestSignal.throwIfAborted();
+
+      if (
+        payload.error === 'Failed to get reaction' &&
+        typeof payload.error_detail === 'string' &&
+        payload.error_detail.startsWith(
+          'status: NotFound, message: "cast not found",'
+        )
+      ) {
+        return null;
+      }
+
+      throw new Error('Unrecognized reaction absence response');
+    }
+
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+
+      throw new Error(
+        `Reaction lookup unavailable: HTTP ${response.status}`
+      );
+    }
+
+    const payload = object(
+      await readRegistryResponse(
+        response, requestSignal
+      )
+    );
+
+    requestSignal.throwIfAborted();
+
+    return payload;
+  }
+
+  async function confirmTarget(
+    target: ReactionTarget,
+    signal: AbortSignal
+  ): Promise<void> {
+    const snapshot = targetSnapshot(target);
+
+    const path =
+      `/v1/castById?fid=${snapshot.fid}` +
+      `&hash=${snapshot.hash}`;
+
+    await Promise.all(
+      NODES.map(async node =>
+        parseReactionTarget(
+          await read(node, path, signal),
+          snapshot
+        )
+      )
+    );
+
+    signal.throwIfAborted();
+  }
+
+  async function getLike(
+    actor: string,
+    target: ReactionTarget,
+    signal: AbortSignal
+  ): Promise<LikeState> {
+    const account = fid(actor);
+    const snapshot = targetSnapshot(target);
+
+    await confirmTarget(snapshot, signal);
+
+    const path =
+      `/v1/reactionById?fid=${account}` +
+      '&reaction_type=Like' +
+      `&target_fid=${snapshot.fid}` +
+      `&target_hash=${snapshot.hash}`;
+
+    const [left, right] = await Promise.all(
+      NODES.map(async node => {
+        const payload = await read(
+          node, path, signal, true
+        );
+
+        return payload === null
+          ? { liked: false } as const
+          : parseActiveLike(
+              payload, account, snapshot
+            );
+      })
+    );
+
+    signal.throwIfAborted();
+
+    return requireLikeAgreement(left, right);
+  }
+
+  return Object.freeze({
+    confirmTarget,
+    getLike
+  });
+}
