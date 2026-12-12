@@ -87,3 +87,19 @@ transaction requests or recovery phrase import.
 - Full authentication and reader regression.
 - Production wallet compatibility validation.
 - Explicitly approved live registration, reaction and revocation.
+
+## A11: Recast publishing
+
+Waystone supports likes, unlikes, recasts and undo recasts
+through the same restricted reaction signer.
+
+Recasts use reaction type 2 and the existing reaction
+add/remove message scopes. No additional wallet permissions
+or authorization lifetime changes are required.
+
+Likes and recasts share the same operation lock, submission
+transport, timestamp guard and uncertainty handling.
+
+Additions require exact active-message confirmation across
+both nodes. Removals establish observed reaction absence,
+not independent proof of removal-message inclusion.
