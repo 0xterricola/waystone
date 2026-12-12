@@ -85,6 +85,7 @@ export function createReactionRegistration(
   let registrationNonce: number | null = null;
   let registrationConfirmed = false;
   let reactionPending = false;
+  let reactionController: AbortController | null = null;
   let lastReactionTimestamp = 0;
 
   function advance(event: LifecycleEvent): void {
@@ -492,7 +493,9 @@ export function createReactionRegistration(
         postingKey
       );
 
-      guard();
+      if (farcasterTimestamp(guard()) >= timestamp + 300) {
+        throw new Error('Revocation envelope expired');
+      }
 
       // Submit once. Even an ambiguous transport result
       // can be reconciled through subsequent reads.
@@ -533,6 +536,13 @@ export function createReactionRegistration(
     }
   }
 
+  function cancelReaction(): boolean {
+    if (!reactionController) return false;
+
+    reactionController.abort();
+    return true;
+  }
+
   async function setLike(
     target: ReactionTarget,
     liked: boolean,
@@ -568,8 +578,11 @@ export function createReactionRegistration(
       hash: target.hash.toLowerCase()
     });
 
+    const cancellation = new AbortController();
+
     const operationSignal = AbortSignal.any([
       signal,
+      cancellation.signal,
       AbortSignal.timeout(120_000)
     ]);
 
@@ -590,6 +603,7 @@ export function createReactionRegistration(
     }
 
     reactionPending = true;
+    reactionController = cancellation;
 
     let dispatched = false;
 
@@ -694,6 +708,7 @@ export function createReactionRegistration(
 
       throw error;
     } finally {
+      reactionController = null;
       reactionPending = false;
     }
   }
@@ -710,6 +725,7 @@ export function createReactionRegistration(
     register,
     revoke,
     setLike,
+    cancelReaction,
     getState,
     canPublish
   });

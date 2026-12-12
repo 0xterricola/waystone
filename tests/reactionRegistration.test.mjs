@@ -934,3 +934,64 @@ test('identity disconnect during reaction read blocks write', async () => {
   assert.equal(f.submissions, 1);
   assert.equal(f.registration.canPublish(), false);
 });
+
+test('cancellation before reaction dispatch prevents writes', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.setLike(true);
+
+  assert.equal(f.registration.cancelReaction(), true);
+
+  await assert.rejects(pending);
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+  assert.equal(f.registration.cancelReaction(), false);
+});
+
+test('cancelled reaction permits subsequent revocation', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.registration.setLike(
+    {
+      fid: '4167',
+      hash: '0x' + 'ab'.repeat(20)
+    },
+    true,
+    new AbortController().signal
+  );
+
+  f.registration.cancelReaction();
+
+  await assert.rejects(pending);
+
+  const result = await f.revoke();
+
+  assert.equal(result.state.phase, 'closed');
+  assert.equal(f.key.disposed, true);
+});
+
+test('cancellation after dispatch preserves uncertainty', async () => {
+  let f;
+
+  f = fixture({
+    onReactionRead: count => {
+      if (count === 2) {
+        f.registration.cancelReaction();
+      }
+    }
+  });
+
+  await f.run();
+
+  await assert.rejects(f.setLike(true));
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+  assert.equal(f.key.disposed, false);
+});

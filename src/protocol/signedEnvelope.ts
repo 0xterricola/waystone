@@ -72,7 +72,7 @@ export async function signMessageEnvelope(
   const signer = publicKeyBytes(key.publicKey);
   const hash = hashMessageData(snapshot);
 
-  const signature = await key.signDigest(
+  const returnedSignature = await key.signDigest(
     new Uint8Array(hash)
   );
 
@@ -80,10 +80,12 @@ export async function signMessageEnvelope(
     throw new Error('Posting key disposed');
   }
 
-  if (!(signature instanceof Uint8Array) ||
-      signature.byteLength !== 64) {
+  if (!(returnedSignature instanceof Uint8Array) ||
+      returnedSignature.byteLength !== 64) {
     throw new Error('Invalid envelope signature');
   }
+
+  const signature = new Uint8Array(returnedSignature);
 
   const publicKey = await crypto.subtle.importKey(
     'raw', new Uint8Array(signer), 'Ed25519', false, ['verify']
