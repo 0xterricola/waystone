@@ -103,7 +103,7 @@ test('registration uses exact protocol fields', () => {
   assert.equal(body.get(5), 7n);
   assert.equal(body.get(6).length, 288);
   assert.equal(body.get(7), 1n);
-  assert.deepEqual([...body.get(9)], [1, 3, 4]);
+  assert.deepEqual([...body.get(9)], [1, 2, 3, 4]);
   assert.equal(body.get(10), 3600n);
 });
 
@@ -257,6 +257,6 @@ test('caller cannot broaden registration scopes or TTL', () => {
 
   const body = decode(fields.get(19));
 
-  assert.deepEqual([...body.get(9)], [1, 3, 4]);
+  assert.deepEqual([...body.get(9)], [1, 2, 3, 4]);
   assert.equal(body.get(10), 3600n);
 });

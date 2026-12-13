@@ -43,6 +43,7 @@ const signer = {
   nonce: 7,
   scopes: [
     'MESSAGE_TYPE_CAST_ADD',
+    'MESSAGE_TYPE_CAST_REMOVE',
     'MESSAGE_TYPE_REACTION_ADD',
     'MESSAGE_TYPE_REACTION_REMOVE'
   ],
@@ -165,6 +166,8 @@ test('signer identity substitution is rejected', () => {
 });
 
 test('broader or incomplete scopes are rejected', () => {
+  const exact = [...signer.scopes];
+
   for (const scopes of [
     [],
     ['MESSAGE_TYPE_REACTION_ADD'],
@@ -175,26 +178,27 @@ test('broader or incomplete scopes are rejected', () => {
     [
       'MESSAGE_TYPE_CAST_ADD',
       'MESSAGE_TYPE_REACTION_ADD',
-      'MESSAGE_TYPE_REACTION_REMOVE',
-      'MESSAGE_TYPE_CAST_REMOVE'
-    ],
-    [
-      'MESSAGE_TYPE_CAST_ADD',
-      'MESSAGE_TYPE_REACTION_ADD',
-      'MESSAGE_TYPE_REACTION_ADD'
-    ],
-    [
-      'MESSAGE_TYPE_CAST_ADD',
       'MESSAGE_TYPE_REACTION_REMOVE'
     ],
+    [...exact, 'MESSAGE_TYPE_LINK_ADD'],
+    [...exact, 'MESSAGE_TYPE_LINK_REMOVE'],
+    [...exact, 'MESSAGE_TYPE_USER_DATA_ADD'],
+    [...exact, 'MESSAGE_TYPE_CAST_REMOVE'],
     [
       'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_CAST_REMOVE',
+      'MESSAGE_TYPE_REACTION_ADD',
       'MESSAGE_TYPE_REACTION_ADD'
     ],
     [
+      'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_LINK_ADD',
       'MESSAGE_TYPE_REACTION_ADD',
-      'MESSAGE_TYPE_REACTION_ADD'
-    ]
+      'MESSAGE_TYPE_REACTION_REMOVE'
+    ],
+    ...exact.map(omitted =>
+      exact.filter(scope => scope !== omitted)
+    )
   ]) {
     assert.throws(() => parse({ scopes }), /scopes/);
   }
@@ -251,6 +255,7 @@ test('exact publishing scopes are accepted in any order', () => {
   assert.doesNotThrow(() => parse({
     scopes: [
       'MESSAGE_TYPE_REACTION_REMOVE',
+      'MESSAGE_TYPE_CAST_REMOVE',
       'MESSAGE_TYPE_CAST_ADD',
       'MESSAGE_TYPE_REACTION_ADD'
     ]

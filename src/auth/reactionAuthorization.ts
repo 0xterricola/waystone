@@ -6,7 +6,7 @@ import {
 } from 'viem';
 
 export const REACTION_KEY_TTL = 3600;
-export const REACTION_SCOPES = Object.freeze([1, 3, 4] as const);
+export const REACTION_SCOPES = Object.freeze([1, 2, 3, 4] as const);
 
 const MAX_UINT32 = 4294967295;
 const MAX_UINT64 = 18446744073709551615n;

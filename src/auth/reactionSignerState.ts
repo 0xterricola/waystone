@@ -149,8 +149,9 @@ export function parseConfirmedSigner(
   }
 
   if (!Array.isArray(signer.scopes) ||
-      signer.scopes.length !== 3 ||
+      signer.scopes.length !== 4 ||
       !signer.scopes.includes('MESSAGE_TYPE_CAST_ADD') ||
+      !signer.scopes.includes('MESSAGE_TYPE_CAST_REMOVE') ||
       !signer.scopes.includes('MESSAGE_TYPE_REACTION_ADD') ||
       !signer.scopes.includes('MESSAGE_TYPE_REACTION_REMOVE')) {
     throw new Error('Unexpected signer scopes');

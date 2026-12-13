@@ -362,10 +362,11 @@ export function ReactionPublishingPanel({
       <small>
         Separate wallet approval. One-hour local limit.
         Restricted publishing key, held in memory.
-        Supports replies, likes, unlikes, recasts and undo recast.
-        Authorization also permits CAST_ADD, including replies
-        and original casts at the protocol level.
-        Cast deletion, profile changes and follows are not permitted.
+        Authorization permits original casts, replies, deletion
+        of your own casts, likes, unlikes, recasts and undo recast.
+        Deletion authority applies to existing and newly published
+        casts owned by this account.
+        Profile changes and follows are not permitted.
         Closing this page can prevent remote revocation.
       </small>
     </section>

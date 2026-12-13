@@ -127,3 +127,34 @@ permissions remain excluded.
 The one-hour local lifetime, remote TTL, memory-only key
 storage, explicit approval and revocation remain unchanged.
 Existing reaction-only signers are not automatically upgraded.
+
+
+## A13: Cast publishing and removal authorization
+
+New publishing signers request exactly these message scopes:
+
+- CAST_ADD (1)
+- CAST_REMOVE (2)
+- REACTION_ADD (3)
+- REACTION_REMOVE (4)
+
+This supersedes the A12 scope set. CAST_REMOVE permits
+deletion of existing and newly published casts belonging
+to the authorized account.
+
+A fresh wallet approval is required. Existing A12 signers
+are not silently expanded or automatically replaced.
+
+The application must independently verify cast ownership
+against both configured nodes before signing a deletion.
+Deletion requires explicit user confirmation.
+
+Deletion confirmation requires the exact submitted removal
+message and explicit target absence on both nodes.
+Generic network errors do not establish absence.
+
+LINK_ADD, LINK_REMOVE and profile modification remain excluded.
+
+Memory-only key storage, the absolute one-hour local limit,
+remote TTL, shared operation lock and revocation requirements
+remain unchanged.

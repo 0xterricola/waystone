@@ -66,6 +66,7 @@ const signer = {
   source: 'SIGNER_SOURCE_OFFCHAIN',
   scopes: [
     'MESSAGE_TYPE_CAST_ADD',
+    'MESSAGE_TYPE_CAST_REMOVE',
     'MESSAGE_TYPE_REACTION_ADD',
     'MESSAGE_TYPE_REACTION_REMOVE'
   ],
@@ -218,7 +219,7 @@ test('broader scopes from either node are rejected', async () => {
         ...signer,
         scopes: url.includes('haatz')
           ? signer.scopes
-          : [...signer.scopes, 'MESSAGE_TYPE_CAST_REMOVE']
+          : [...signer.scopes, 'MESSAGE_TYPE_LINK_ADD']
       }
     })
   );
@@ -408,5 +409,26 @@ test('cancelled absence verification cannot succeed', async () => {
       expected.publicKey,
       controller.signal
     )
+  );
+});
+
+
+test('legacy publishing scopes cannot activate A13 signer', async () => {
+  const api = createReactionSignerApi(async url =>
+    json({
+      signer: {
+        ...signer,
+        scopes: url.includes('haatz')
+          ? signer.scopes
+          : signer.scopes.filter(
+              scope => scope !== 'MESSAGE_TYPE_CAST_REMOVE'
+            )
+      }
+    })
+  );
+
+  await assert.rejects(
+    api.confirmSigner(expected, signal()),
+    /scopes/
   );
 });
