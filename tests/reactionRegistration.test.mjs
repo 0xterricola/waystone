@@ -93,7 +93,9 @@ const { createReactionRegistration } = await import(
       compile('../src/protocol/keyMessage.ts'),
     '../protocol/signedEnvelope': envelope,
     '../protocol/reactionMessage':
-      compile('../src/protocol/reactionMessage.ts')
+      compile('../src/protocol/reactionMessage.ts'),
+    '../protocol/replyMessage':
+      compile('../src/protocol/replyMessage.ts')
   })
 );
 
@@ -123,6 +125,8 @@ function fixture(options = {}) {
   let reactionSubmission = false;
   let activeLike = options.initialLike ?? { liked: false };
   let submittedReaction;
+  let submittedReply;
+  let replyReads = 0;
 
   const session = {
     identity: { network: 'hypersnap', fid: '21024' },
@@ -159,6 +163,27 @@ function fixture(options = {}) {
       },
 
       reactions: {
+        async confirmTarget(parent) {
+          assert.equal(parent.fid, '4167');
+          assert.equal(parent.hash, '0x' + 'ab'.repeat(20));
+
+          if (options.parentUnavailable) {
+            throw new Error('Parent unavailable');
+          }
+        },
+
+        async confirmReply(expected) {
+          replyReads++;
+
+          if (options.replyUnconfirmed) {
+            throw new Error('Reply not confirmed');
+          }
+
+          assert.deepEqual(expected, submittedReply);
+
+          return true;
+        },
+
         async getReaction(fid, target, kind) {
           assert.equal(kind, 'recast');
 
@@ -254,6 +279,45 @@ function fixture(options = {}) {
       submission: {
         async submit(bytes) {
           submissions++;
+
+          const envelopeFields = decodeReactionFields(bytes);
+          const messageFields = decodeReactionFields(
+            envelopeFields.get(1)
+          );
+
+          if (messageFields.get(1) === 1) {
+            const body = decodeReactionFields(
+              messageFields.get(5)
+            );
+
+            const parent = decodeReactionFields(body.get(3));
+
+            assert.deepEqual([...body.keys()], [3, 4]);
+
+            submittedReply = {
+              fid: String(messageFields.get(2)),
+              hash: '0x' + Buffer.from(
+                envelopeFields.get(2)
+              ).toString('hex'),
+              signer: generatedKey.publicKey,
+              timestamp: messageFields.get(3),
+              parent: {
+                fid: String(parent.get(1)),
+                hash: '0x' + Buffer.from(
+                  parent.get(2)
+                ).toString('hex')
+              },
+              text: new TextDecoder().decode(body.get(4))
+            };
+
+            if (options.onReplySubmit) {
+              options.onReplySubmit();
+            }
+
+            return {
+              status: options.replySubmissionStatus ?? 'accepted'
+            };
+          }
 
           if (reactionSubmission) {
             const dataLength = readVarint(bytes, 1);
@@ -357,6 +421,18 @@ function fixture(options = {}) {
     get confirmationReads() { return confirmationReads; },
     get pollingDelays() { return pollingDelays; },
     get reactionReads() { return reactionReads; },
+    get replyReads() { return replyReads; },
+    get submittedReply() { return submittedReply; },
+    publishReply(text, signal = new AbortController().signal) {
+      return registration.publishReply(
+        {
+          fid: '4167',
+          hash: '0x' + 'ab'.repeat(20)
+        },
+        text,
+        signal
+      );
+    },
     setRecast(recast, signal = new AbortController().signal) {
       reactionSubmission = true;
 
@@ -1160,4 +1236,204 @@ test('recast cancellation before dispatch prevents writes', async () => {
 
   assert.equal(f.submissions, 1);
   assert.equal(f.registration.canPublish(), true);
+});
+
+
+test('reply confirms exact signed intent', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const text = 'Waystone reply 👋';
+
+  const result = await f.publishReply(text);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(
+    result.evidence,
+    'matching-reply-on-both-nodes'
+  );
+
+  assert.equal(result.messageHash, f.submittedReply.hash);
+  assert.equal(f.submittedReply.text, text);
+  assert.equal(f.submittedReply.fid, '21024');
+  assert.equal(f.submittedReply.parent.fid, '4167');
+  assert.equal(f.submissions, 2);
+  assert.equal(f.replyReads, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('reply requires active authorization', async () => {
+  const f = fixture();
+
+  await assert.rejects(
+    f.publishReply('hello'),
+    /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 0);
+});
+
+test('invalid reply text performs no write', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  for (const text of ['', '   ', 'a'.repeat(321)]) {
+    await assert.rejects(f.publishReply(text));
+  }
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('unavailable parent prevents reply submission', async () => {
+  const f = fixture({ parentUnavailable: true });
+
+  await f.run();
+
+  await assert.rejects(
+    f.publishReply('hello'),
+    /Parent unavailable/
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('reply and reactions share the operation lock', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.publishReply('hello');
+
+  await assert.rejects(
+    f.registration.setLike(
+      {
+        fid: '4167',
+        hash: '0x' + 'ab'.repeat(20)
+      },
+      true,
+      new AbortController().signal
+    ),
+    /already pending/
+  );
+
+  await pending;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('revocation cannot race a pending reply', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.publishReply('hello');
+
+  await assert.rejects(
+    f.revoke(),
+    /still pending/
+  );
+
+  await pending;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('unknown reply submission reconciles without retry', async () => {
+  const f = fixture({
+    replySubmissionStatus: 'unknown'
+  });
+
+  await f.run();
+
+  assert.equal(
+    (await f.publishReply('hello')).status,
+    'confirmed'
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+test('unconfirmed reply blocks further publishing', async () => {
+  const f = fixture({ replyUnconfirmed: true });
+
+  await f.run();
+
+  await assert.rejects(f.publishReply('hello'));
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+
+  await assert.rejects(
+    f.publishReply('another'),
+    /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+test('rejected reply submission preserves uncertainty', async () => {
+  const f = fixture({
+    replySubmissionStatus: 'rejected'
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.publishReply('hello'),
+    /Reply submission rejected/
+  );
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.replyReads, 0);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+test('cancelled reply before dispatch performs no write', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.publishReply('hello');
+
+  assert.equal(f.registration.cancelReaction(), true);
+
+  await assert.rejects(pending);
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('cancelled reply after dispatch preserves uncertainty', async () => {
+  const controller = new AbortController();
+
+  const f = fixture({
+    onReplySubmit: () => controller.abort()
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.publishReply('hello', controller.signal)
+  );
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.getState().phase, 'uncertain');
+});
+
+test('same-second duplicate reply prevents another write', async () => {
+  const f = fixture();
+
+  await f.run();
+  await f.publishReply('hello');
+
+  await assert.rejects(
+    f.publishReply('hello'),
+    /timestamp conflict/
+  );
+
+  assert.equal(f.submissions, 2);
 });

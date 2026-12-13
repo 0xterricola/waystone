@@ -466,3 +466,132 @@ test('invalid reaction kind performs no requests', async () => {
 
   assert.equal(calls.length, 0);
 });
+
+const expectedReply = Object.freeze({
+  fid: '21024',
+  hash: '0x' + 'cd'.repeat(20),
+  signer: '0x' + 'ef'.repeat(32),
+  timestamp: 187602731,
+  parent: {
+    fid: '4167',
+    hash: '0x' + 'ab'.repeat(20)
+  },
+  text: 'Waystone reply 👋'
+});
+
+function replyPayload() {
+  return {
+    hash: expectedReply.hash,
+    signer: expectedReply.signer,
+    hashScheme: 'HASH_SCHEME_BLAKE3',
+    signatureScheme: 'SIGNATURE_SCHEME_ED25519',
+    data: {
+      type: 'MESSAGE_TYPE_CAST_ADD',
+      network: 'FARCASTER_NETWORK_MAINNET',
+      fid: 21024,
+      timestamp: expectedReply.timestamp,
+      castAddBody: {
+        parentCastId: {
+          fid: 4167,
+          hash: expectedReply.parent.hash
+        },
+        parentUrl: null,
+        text: expectedReply.text,
+        type: 'CAST',
+        mentions: [],
+        mentionsPositions: [],
+        embeds: [],
+        embedsDeprecated: []
+      }
+    }
+  };
+}
+
+function replyApi(mutate = () => {}) {
+  const calls = [];
+
+  const api = createReactionStateApi(async url => {
+    calls.push(url);
+
+    const payload = replyPayload();
+
+    mutate(payload, url);
+
+    return json(payload);
+  });
+
+  return { api, calls };
+}
+
+test('reply requires exact confirmation on both nodes', async () => {
+  const { api, calls } = replyApi();
+
+  assert.equal(
+    await api.confirmReply(expectedReply, signal()),
+    true
+  );
+
+  assert.equal(calls.length, 2);
+
+  for (const url of calls) {
+    const parsed = new URL(url);
+
+    assert.equal(parsed.pathname, '/v1/castById');
+    assert.equal(parsed.searchParams.get('fid'), expectedReply.fid);
+    assert.equal(parsed.searchParams.get('hash'), expectedReply.hash);
+  }
+});
+
+for (const [label, mutate] of [
+  ['author', p => { p.data.fid = 1; }],
+  ['hash', p => { p.hash = '0x' + '00'.repeat(20); }],
+  ['signer', p => { p.signer = '0x' + '00'.repeat(32); }],
+  ['timestamp', p => { p.data.timestamp++; }],
+  ['network', p => { p.data.network = 'FARCASTER_NETWORK_TESTNET'; }],
+  ['message type', p => { p.data.type = 'MESSAGE_TYPE_REACTION_ADD'; }],
+  ['parent FID', p => { p.data.castAddBody.parentCastId.fid = 1; }],
+  ['parent hash', p => { p.data.castAddBody.parentCastId.hash = '0x' + '00'.repeat(20); }],
+  ['text', p => { p.data.castAddBody.text += ' '; }],
+  ['parent URL', p => { p.data.castAddBody.parentUrl = 'https://example.com'; }],
+  ['cast type', p => { p.data.castAddBody.type = 'LONG_CAST'; }],
+  ['format version', p => { p.data.castAddBody.formatVersion = 1; }],
+  ['metadata', p => { p.data.castAddBody.mentions = [1]; }]
+]) {
+  test(`reply rejects substituted ${label} on either node`, async () => {
+    const { api } = replyApi((payload, url) => {
+      if (url.includes('haatz')) mutate(payload);
+    });
+
+    await assert.rejects(
+      api.confirmReply(expectedReply, signal()),
+      /Reply confirmation mismatch|Unexpected reply metadata/
+    );
+  });
+}
+
+test('unavailable node prevents reply confirmation', async () => {
+  const api = createReactionStateApi(async url =>
+    url.includes('haatz')
+      ? json(replyPayload())
+      : json({ error: 'Unavailable' }, 503)
+  );
+
+  await assert.rejects(
+    api.confirmReply(expectedReply, signal()),
+    /HTTP 503/
+  );
+});
+
+test('pre-aborted reply confirmation performs no requests', async () => {
+  const { api, calls } = replyApi();
+
+  const controller = new AbortController();
+
+  controller.abort();
+
+  await assert.rejects(
+    api.confirmReply(expectedReply, controller.signal)
+  );
+
+  assert.equal(calls.length, 0);
+});

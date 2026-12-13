@@ -41,6 +41,10 @@ import {
   type ReactionTarget
 } from '../protocol/reactionStateApi';
 import type { HypersnapSession } from './hypersnap';
+import {
+  encodeReplyMessageData,
+  validateReplyText
+} from '../protocol/replyMessage';
 
 const LOCAL_LIFETIME = 3600_000;
 const RECOVERY_GRACE = 600_000;
@@ -747,6 +751,173 @@ export function createReactionRegistration(
     return setReaction(target, 'recast', recast, signal);
   }
 
+  async function publishReply(
+    parent: ReactionTarget,
+    text: string,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+    validateReplyText(text);
+
+    if (reactionPending) {
+      throw new Error('Reaction operation already pending');
+    }
+
+    if (!canPublish()) {
+      throw new Error('Reaction authorization inactive');
+    }
+
+    const postingKey = key;
+    const session = boundSession;
+    const fid = registeredFid;
+    const nonce = registrationNonce;
+
+    if (!postingKey || !session ||
+        !fid || nonce === null) {
+      throw new Error('Missing active publishing credentials');
+    }
+
+    const generation = state.generation;
+
+    const snapshot = Object.freeze({
+      fid: parent.fid,
+      hash: parent.hash.toLowerCase()
+    });
+
+    const custody = session.proof.address.toLowerCase();
+
+    const cancellation = new AbortController();
+
+    const operationSignal = AbortSignal.any([
+      signal,
+      cancellation.signal,
+      AbortSignal.timeout(120_000)
+    ]);
+
+    function guard(): number {
+      operationSignal.throwIfAborted();
+
+      if (
+        state.generation !== generation ||
+        key !== postingKey ||
+        !canPublish() ||
+        currentSession() !== session ||
+        session!.identity.fid !== fid ||
+        session!.proof.address.toLowerCase() !== custody
+      ) {
+        throw new Error('Publishing authorization changed or expired');
+      }
+
+      return clock();
+    }
+
+    // Validate the entire immutable intent before network reads.
+    encodeReplyMessageData({
+      fid,
+      parentFid: snapshot.fid,
+      parentHash: snapshot.hash,
+      text,
+      timestamp: farcasterTimestamp(guard())
+    });
+
+    reactionPending = true;
+    reactionController = cancellation;
+
+    let dispatched = false;
+
+    try {
+      guard();
+
+      await deps.reactions.confirmTarget(
+        snapshot, operationSignal
+      );
+
+      guard();
+
+      await deps.signers.confirmSigner({
+        fid,
+        publicKey: postingKey.publicKey,
+        nonce
+      }, operationSignal);
+
+      const timestamp = farcasterTimestamp(guard());
+
+      if (timestamp <= lastReactionTimestamp) {
+        throw new Error('Publishing timestamp conflict');
+      }
+
+      const envelope = await signMessageEnvelope(
+        encodeReplyMessageData({
+          fid,
+          parentFid: snapshot.fid,
+          parentHash: snapshot.hash,
+          text,
+          timestamp
+        }),
+        postingKey
+      );
+
+      guard();
+
+      const expected = Object.freeze({
+        fid,
+        hash: envelope.hash,
+        signer: postingKey.publicKey,
+        timestamp,
+        parent: snapshot,
+        text
+      });
+
+      lastReactionTimestamp = timestamp;
+      dispatched = true;
+
+      const submission = await deps.submission.submit(
+        envelope.bytes, operationSignal
+      );
+
+      guard();
+
+      if (submission.status === 'rejected') {
+        throw new Error('Reply submission rejected');
+      }
+
+      await deps.reconciliation.confirm(
+        readSignal => {
+          guard();
+
+          return deps.reactions.confirmReply(
+            expected, readSignal
+          );
+        },
+        confirmed => {
+          guard();
+
+          return confirmed === true;
+        },
+        operationSignal
+      );
+
+      guard();
+
+      return {
+        status: 'confirmed' as const,
+        parent: snapshot,
+        messageHash: envelope.hash,
+        evidence: 'matching-reply-on-both-nodes' as const
+      };
+    } catch (error) {
+      if (dispatched) {
+        advance({ type: 'fail', generation });
+        retainForRecovery();
+      }
+
+      throw error;
+    } finally {
+      reactionController = null;
+      reactionPending = false;
+    }
+  }
+
   function canPublish(): boolean {
     const current = getState();
 
@@ -760,6 +931,7 @@ export function createReactionRegistration(
     revoke,
     setLike,
     setRecast,
+    publishReply,
     cancelReaction,
     getState,
     canPublish

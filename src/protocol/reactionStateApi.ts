@@ -21,6 +21,15 @@ export type LikeState =
       readonly timestamp: number;
     };
 
+export interface ExpectedReply {
+  readonly fid: string;
+  readonly hash: string;
+  readonly signer: string;
+  readonly timestamp: number;
+  readonly parent: ReactionTarget;
+  readonly text: string;
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' ||
       Array.isArray(value)) {
@@ -84,6 +93,50 @@ export function parseReactionTarget(
     hex(message.hash, 20) !== expected.hash
   ) {
     throw new Error('Reaction target mismatch');
+  }
+}
+
+export function parseConfirmedReply(
+  payload: unknown,
+  expected: ExpectedReply
+): void {
+  const message = object(payload);
+  const data = object(message.data);
+  const body = object(data.castAddBody);
+  const parent = object(body.parentCastId);
+
+  if (
+    data.type !== 'MESSAGE_TYPE_CAST_ADD' ||
+    data.network !== 'FARCASTER_NETWORK_MAINNET' ||
+    fid(data.fid) !== expected.fid ||
+    hex(message.hash, 20) !== expected.hash ||
+    hex(message.signer, 32) !== expected.signer ||
+    message.hashScheme !== 'HASH_SCHEME_BLAKE3' ||
+    message.signatureScheme !== 'SIGNATURE_SCHEME_ED25519' ||
+    data.timestamp !== expected.timestamp ||
+    fid(parent.fid) !== expected.parent.fid ||
+    hex(parent.hash, 20) !== expected.parent.hash ||
+    body.text !== expected.text ||
+    (body.parentUrl !== undefined && body.parentUrl !== null) ||
+    (body.type !== undefined && body.type !== 'CAST') ||
+    (body.formatVersion !== undefined && body.formatVersion !== 0) ||
+    (body.chain !== undefined && body.chain !== null)
+  ) {
+    throw new Error('Reply confirmation mismatch');
+  }
+
+  for (const field of [
+    'mentions',
+    'mentionsPositions',
+    'embeds',
+    'embedsDeprecated'
+  ]) {
+    const value = body[field];
+
+    if (value !== undefined &&
+        (!Array.isArray(value) || value.length !== 0)) {
+      throw new Error('Unexpected reply metadata');
+    }
   }
 }
 
@@ -259,6 +312,46 @@ export function createReactionStateApi(
     signal.throwIfAborted();
   }
 
+  async function confirmReply(
+    expected: ExpectedReply,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    signal.throwIfAborted();
+
+    const snapshot: ExpectedReply = {
+      fid: fid(expected.fid),
+      hash: hex(expected.hash, 20),
+      signer: hex(expected.signer, 32),
+      parent: targetSnapshot(expected.parent),
+      timestamp: expected.timestamp,
+      text: expected.text
+    };
+
+    if (!Number.isInteger(snapshot.timestamp) ||
+        snapshot.timestamp <= 0 ||
+        snapshot.timestamp > 4294967295 ||
+        typeof snapshot.text !== 'string') {
+      throw new Error('Invalid reply confirmation intent');
+    }
+
+    const path =
+      `/v1/castById?fid=${snapshot.fid}` +
+      `&hash=${snapshot.hash}`;
+
+    await Promise.all(
+      NODES.map(async node =>
+        parseConfirmedReply(
+          await read(node, path, signal),
+          snapshot
+        )
+      )
+    );
+
+    signal.throwIfAborted();
+
+    return true;
+  }
+
   async function getReaction(
     actor: string,
     target: ReactionTarget,
@@ -309,6 +402,7 @@ export function createReactionStateApi(
 
   return Object.freeze({
     confirmTarget,
+    confirmReply,
     getReaction,
     getLike
   });
