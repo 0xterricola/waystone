@@ -28,6 +28,7 @@ function compile(path, imports = {}) {
 
 const {
   createReplyDraft,
+  createOriginalCastDraft,
   inspectReplyText,
   canSubmitReply,
   moveReplySelection
@@ -45,12 +46,15 @@ const parent = {
   text: 'Parent cast'
 };
 
+const authorization = Object.freeze({});
+
 const draft = {
-  ...createReplyDraft(parent, '21024'),
+  ...createReplyDraft(parent, '21024', authorization),
   text: 'Hello 👋'
 };
 
 const active = {
+  authorization,
   actor: '21024',
   phase: 'active',
   connected: true,
@@ -59,7 +63,7 @@ const active = {
 };
 
 test('opening composer creates empty parent-bound draft', () => {
-  const result = createReplyDraft(parent, '21024');
+  const result = createReplyDraft(parent, '21024', authorization);
 
   assert.equal(result.text, '');
   assert.equal(result.actor, '21024');
@@ -71,7 +75,7 @@ test('opening composer creates empty parent-bound draft', () => {
 
 test('parent snapshot survives external mutation', () => {
   const original = { ...parent };
-  const result = createReplyDraft(original, '21024');
+  const result = createReplyDraft(original, '21024', authorization);
 
   original.fid = '1';
   original.text = 'Changed';
@@ -159,4 +163,57 @@ test('controller selection starts on edit and stays bounded', () => {
   assert.equal(moveReplySelection(1, 'next'), 2);
   assert.equal(moveReplySelection(2, 'next'), 2);
   assert.equal(moveReplySelection(2, 'previous'), 1);
+});
+
+
+test('original draft has no reply parent', () => {
+  const draft = createOriginalCastDraft('21024', authorization);
+
+  assert.equal(draft.kind, 'original');
+  assert.equal(draft.actor, '21024');
+  assert.equal(draft.text, '');
+  assert.equal(draft.authorization, authorization);
+  assert.equal('parent' in draft, false);
+});
+
+test('original cast shares composition validation', () => {
+  const draft = createOriginalCastDraft('21024', authorization);
+
+  assert.equal(canSubmitReply(draft, active), false);
+  assert.equal(canSubmitReply({
+    ...draft, text: 'Hello world'
+  }, active), true);
+  assert.equal(canSubmitReply({
+    ...draft, text: '🐈'.repeat(81)
+  }, active), false);
+});
+
+test('replacement authorization cannot submit an old reply draft', () => {
+  assert.equal(canSubmitReply(draft, {
+    ...active, authorization: Object.freeze({})
+  }), false);
+
+  assert.equal(canSubmitReply(draft, {
+    ...active, authorization: null
+  }), false);
+
+  assert.equal(draft.text, 'Hello 👋');
+});
+
+test('replacement authorization cannot submit an old original draft', () => {
+  const original = {
+    ...createOriginalCastDraft('21024', authorization),
+    text: 'Retained draft'
+  };
+
+  assert.equal(canSubmitReply(original, {
+    ...active, authorization: Object.freeze({})
+  }), false);
+
+  assert.equal(original.text, 'Retained draft');
+});
+
+test('reply retains its explicit composition kind', () => {
+  assert.equal(draft.kind, 'reply');
+  assert.equal(draft.authorization, authorization);
 });

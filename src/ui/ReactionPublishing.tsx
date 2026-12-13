@@ -14,7 +14,8 @@ import type {
 type Registration =
   ReturnType<typeof createReactionRegistration>;
 
-type Operation = 'authorize' | 'reaction' | 'reply' | 'revoke';
+type Operation =
+  'authorize' | 'reaction' | 'reply' | 'original' | 'revoke';
 
 export function useReactionPublishing(
   session: HypersnapSession | undefined,
@@ -35,13 +36,31 @@ export function useReactionPublishing(
   const [qr, setQr] = useState('');
   const [actor, setActor] = useState<string | null>(null);
 
+  const authorizationRef = useRef<object | null>(null);
+  const [authorization, setAuthorization] =
+    useState<object | null>(null);
+
+  function invalidateAuthorization(): void {
+    authorizationRef.current = null;
+    setAuthorization(null);
+  }
+
   function refresh(): void {
+    const state = registration.current?.getState();
+
+    if (state?.phase !== 'active') {
+      invalidateAuthorization();
+    }
     setPhase(
       registration.current?.getState().phase ?? 'disabled'
     );
   }
 
   useLayoutEffect(() => {
+    if (currentSession.current !== session) {
+      invalidateAuthorization();
+    }
+
     currentSession.current = session;
 
     if (pending.current?.operation !== 'revoke') {
@@ -166,6 +185,14 @@ export function useReactionPublishing(
 
       signal.throwIfAborted();
 
+      if (!registration.current.canPublish()) {
+        throw new Error('Publishing authorization inactive');
+      }
+
+      const token = Object.freeze({});
+      authorizationRef.current = token;
+      setAuthorization(token);
+
       setMessage('Hypersnap publishing authorized.');
     });
   }
@@ -223,7 +250,8 @@ export function useReactionPublishing(
   async function publishReply(
     parent: ReactionTarget,
     text: string,
-    expectedActor: string
+    expectedActor: string,
+    expectedAuthorization: object
   ): Promise<boolean> {
     const snapshot = { ...parent };
     let confirmed = false;
@@ -232,6 +260,7 @@ export function useReactionPublishing(
       const active = registration.current;
 
       if (!active?.canPublish() ||
+          authorizationRef.current !== expectedAuthorization ||
           currentSession.current?.identity.fid !== expectedActor) {
         throw new Error('Reply publishing identity changed');
       }
@@ -246,12 +275,38 @@ export function useReactionPublishing(
     return confirmed;
   }
 
+  async function publishOriginalCast(
+    text: string,
+    expectedActor: string,
+    expectedAuthorization: object
+  ): Promise<boolean> {
+    let confirmed = false;
+
+    await run('original', async signal => {
+      const active = registration.current;
+
+      if (!active?.canPublish() ||
+          authorizationRef.current !== expectedAuthorization ||
+          currentSession.current?.identity.fid !== expectedActor) {
+        throw new Error('Cast publishing authorization changed');
+      }
+
+      await active.publishOriginalCast(text, signal);
+
+      confirmed = true;
+      setMessage('Cast confirmed on both nodes.');
+    });
+
+    return confirmed;
+  }
+
   function revoke(): Promise<void> {
     return run('revoke', async signal => {
       if (!registration.current) {
         throw new Error('No publishing authorization');
       }
 
+      invalidateAuthorization();
       await registration.current.revoke(signal);
 
       setMessage('Signer absence confirmed on both nodes.');
@@ -270,6 +325,8 @@ export function useReactionPublishing(
     setLike,
     setRecast,
     publishReply,
+    publishOriginalCast,
+    authorization,
     revoke,
     cancel
   };

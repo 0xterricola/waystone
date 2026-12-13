@@ -1,9 +1,10 @@
 import {
   createReplyDraft,
+  createOriginalCastDraft,
   inspectReplyText,
   canSubmitReply,
   moveReplySelection,
-  type ReplyDraft
+  type CastDraft
 } from './ui/replyComposer';
 
 import {
@@ -296,7 +297,7 @@ function Reader({
   const reactionTarget = useRef<Cast | null>(null);
 
   const [replyDraft, setReplyDraft] =
-    useState<ReplyDraft | null>(null);
+    useState<CastDraft | null>(null);
 
   const [composerSelection, setComposerSelection] =
     useState(0);
@@ -316,6 +317,7 @@ function Reader({
     canSubmitReply(replyDraft, {
       phase: publishing.phase,
       actor: publishing.actor,
+      authorization: publishing.authorization,
       connected: publishing.connected,
       busy: publishing.busy,
       paused
@@ -327,20 +329,11 @@ function Reader({
     }
   }, [!!replyDraft, composerSelection, paused]);
 
-  useLayoutEffect(() => {
-    if (replyDraft &&
-        !replySubmitting &&
-        (
-          !publishing.connected ||
-          publishing.actor !== replyDraft.actor ||
-          publishing.phase !== 'active'
-        )) {
-      setReplyDraft(null);
-    }
-  }, [
-    replyDraft, replySubmitting, publishing.connected,
-    publishing.actor, publishing.phase
-  ]);
+  const draftAuthorizationValid = !!replyDraft &&
+    publishing.connected &&
+    publishing.phase === 'active' &&
+    publishing.actor === replyDraft.actor &&
+    publishing.authorization === replyDraft.authorization;
 
   async function submitReply() {
     if (!replyDraft ||
@@ -355,11 +348,18 @@ function Reader({
     const snapshot = replyDraft;
 
     try {
-      const confirmed = await publishing.publishReply(
-        snapshot.parent,
-        snapshot.text,
-        snapshot.actor
-      );
+      const confirmed = snapshot.kind === 'reply'
+        ? await publishing.publishReply(
+            snapshot.parent,
+            snapshot.text,
+            snapshot.actor,
+            snapshot.authorization
+          )
+        : await publishing.publishOriginalCast(
+            snapshot.text,
+            snapshot.actor,
+            snapshot.authorization
+          );
 
       if (confirmed) {
         setReplyDraft(null);
@@ -570,6 +570,23 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
+    if (selection === 8) {
+      if (paused ||
+          cartridge !== 'live' ||
+          publishing.busy ||
+          publishing.phase !== 'active' ||
+          !publishing.connected ||
+          !publishing.actor ||
+          !publishing.authorization) return;
+
+      setReplyDraft(createOriginalCastDraft(
+        publishing.actor,
+        publishing.authorization
+      ));
+
+      setComposerSelection(0);
+      return;
+    }
     if (selection >= 3 && selection <= 7) {
       const target = reactionTarget.current;
 
@@ -591,12 +608,13 @@ function Reader({
       };
 
       if (selection === 7) {
-        if (!publishing.actor) return;
+        if (!publishing.actor ||
+            !publishing.authorization) return;
 
         setReplyDraft(createReplyDraft({
           ...selectedTarget,
           text: target.text
-        }, publishing.actor));
+        }, publishing.actor, publishing.authorization));
 
         setComposerSelection(0);
         return;
@@ -685,9 +703,13 @@ function Reader({
       } else if (action === 'explore') {
         selectInteraction(interactionSelection);
       } else if (action === 'next' || action === 'previous') {
-        const available = conversationAvailable
-          ? [0, 1, 2, 3, 4, 5, 6, 7]
-          : [0, 2, 3, 4, 5, 6, 7];
+        const available = reactionTarget.current
+          ? conversationAvailable
+            ? [0, 1, 2, 3, 4, 5, 6, 7]
+            : [0, 2, 3, 4, 5, 6, 7]
+          : [2];
+
+        if (cartridge === 'live') available.push(8);
 
         setInteractionSelection(current => {
           const index = available.indexOf(current);
@@ -703,10 +725,10 @@ function Reader({
     }
 
     if (action === 'explore') {
-      if (!interactionTarget) return;
+      if (!interactionTarget && cartridge !== 'live') return;
 
-      reactionTarget.current = interactionTarget;
-      setInteractionSelection(0);
+      reactionTarget.current = interactionTarget ?? null;
+      setInteractionSelection(interactionTarget ? 0 : 8);
       setInteractionOpen(true);
       return;
     }
@@ -831,6 +853,7 @@ function Reader({
 
       if (
         event.key === 'Enter' &&
+        !event.repeat &&
         !(target instanceof HTMLButtonElement) &&
         !(target instanceof HTMLAnchorElement)
       ) {
@@ -922,14 +945,26 @@ function Reader({
     return (
       <section className="cast reply-composer">
         <small className="conversation-label">
-          COMPOSE REPLY
+          {replyDraft.kind === 'reply'
+            ? 'COMPOSE REPLY'
+            : 'COMPOSE CAST'}
         </small>
 
-        <section className="reply-parent-preview">
-          <small>REPLYING TO #{replyDraft.parent.fid}</small>
-          <small>{replyDraft.parent.hash}</small>
-          <p>{replyDraft.parentText}</p>
-        </section>
+        {replyDraft.kind === 'reply' && (
+          <section className="reply-parent-preview">
+            <small>REPLYING TO #{replyDraft.parent.fid}</small>
+            <small>{replyDraft.parent.hash}</small>
+            <p>{replyDraft.parentText}</p>
+          </section>
+        )}
+
+        {!draftAuthorizationValid && (
+          <small role="alert">
+            Authorization changed or expired.
+            Draft retained. Cancel to start a new draft.
+            Verify any unresolved publication before retrying.
+          </small>
+        )}
 
         <small>
           Acting as Hypersnap #{replyDraft.actor}
@@ -937,12 +972,19 @@ function Reader({
 
         <textarea
           ref={replyInput}
-          aria-label="Reply text"
+          aria-label={
+            replyDraft.kind === 'reply' ? 'Reply text' : 'Cast text'
+          }
           value={replyDraft.text}
           disabled={paused || replySubmitting}
+          readOnly={!draftAuthorizationValid}
           maxLength={640}
           rows={5}
-          placeholder="Write your reply…"
+          placeholder={
+            replyDraft.kind === 'reply'
+              ? 'Write your reply…'
+              : 'Write your cast…'
+          }
           onFocus={() => setComposerSelection(0)}
           onChange={event => {
             const text = event.target.value;
@@ -978,10 +1020,12 @@ function Reader({
         )}
 
         {[
-          'Edit reply',
-          'Publish reply',
+          draftAuthorizationValid ? 'Edit text' : 'View draft',
+          replyDraft.kind === 'reply'
+            ? 'Publish reply'
+            : 'Publish cast',
           replySubmitting
-            ? 'Cancel pending reply'
+            ? 'Cancel pending publication'
             : 'Cancel'
         ].map((label, i) => (
           <button
@@ -997,6 +1041,12 @@ function Reader({
               (i === 0 && replySubmitting) ||
               (i === 1 && !replyReady)
             }
+            onKeyDown={event => {
+              if (event.repeat &&
+                  (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+              }
+            }}
             onClick={() => {
               setComposerSelection(i);
               selectComposer(i);
@@ -1009,7 +1059,7 @@ function Reader({
 
         {replySubmitting && (
           <small role="status">
-            Publishing and confirming reply…
+            Publishing and confirming cast…
           </small>
         )}
 
@@ -1037,7 +1087,8 @@ function Reader({
           'Unlike cast',
           'Recast',
           'Undo recast',
-          'Reply'
+          'Reply',
+          'Compose cast'
         ]
           .map((option, i) => (
           <button
@@ -1048,14 +1099,24 @@ function Reader({
                 : 'interaction-option'
             }
             disabled={
+              (i === 0 && !reactionTarget.current) ||
               (i === 1 && !conversationAvailable) ||
               (i >= 3 && (
+                paused ||
                 publishing.phase !== 'active' ||
                 !publishing.connected ||
+                !publishing.authorization ||
                 !!publishing.busy ||
-                !reactionTarget.current
+                (i !== 8 && !reactionTarget.current) ||
+                (i === 8 && cartridge !== 'live')
               ))
             }
+            onKeyDown={event => {
+              if (event.repeat &&
+                  (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+              }
+            }}
             onClick={() => selectInteraction(i)}
           >
             <span>
@@ -1234,6 +1295,22 @@ function Reader({
         </span>
       </div>
 
+      {cartridge === 'live' && (
+        <button
+          className="explore-conversation"
+          disabled={
+            paused ||
+            publishing.phase !== 'active' ||
+            !publishing.connected ||
+            !publishing.authorization ||
+            !!publishing.busy
+          }
+          onClick={() => selectInteraction(8)}
+        >
+          Compose cast
+        </button>
+      )}
+
       {cast ? (
         <Post key={cast.hash} cast={cast} />
       ) : (
@@ -1266,10 +1343,12 @@ function Reader({
 
       <button
         className="explore-conversation"
-        disabled={!cast}
+        disabled={!cast && cartridge !== 'live'}
         onClick={() => dispatch('explore')}
       >
-        {replyPreview.status === 'loading'
+        {!cast && cartridge === 'live'
+          ? '✕ Open actions'
+          : replyPreview.status === 'loading'
           ? 'Discovering replies…'
           : replyPreview.status === 'error'
             ? 'Replies unavailable'

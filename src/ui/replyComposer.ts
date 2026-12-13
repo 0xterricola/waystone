@@ -4,6 +4,8 @@ import {
 } from '../protocol/replyMessage';
 
 export interface ReplyDraft {
+  readonly kind: 'reply';
+  readonly authorization: object;
   readonly parent: {
     readonly fid: string;
     readonly hash: string;
@@ -15,14 +17,38 @@ export interface ReplyDraft {
 
 export function createReplyDraft(
   parent: { fid: string; hash: string; text: string },
-  actor: string
+  actor: string,
+  authorization: object
 ): ReplyDraft {
   return Object.freeze({
+    kind: 'reply',
+    authorization,
     parent: Object.freeze({
       fid: parent.fid,
       hash: parent.hash.toLowerCase()
     }),
     parentText: parent.text,
+    actor,
+    text: ''
+  });
+}
+
+export interface OriginalCastDraft {
+  readonly kind: 'original';
+  readonly authorization: object;
+  readonly actor: string;
+  readonly text: string;
+}
+
+export type CastDraft = ReplyDraft | OriginalCastDraft;
+
+export function createOriginalCastDraft(
+  actor: string,
+  authorization: object
+): OriginalCastDraft {
+  return Object.freeze({
+    kind: 'original',
+    authorization,
     actor,
     text: ''
   });
@@ -53,11 +79,12 @@ export function inspectReplyText(text: string) {
 }
 
 export function canSubmitReply(
-  draft: ReplyDraft,
+  draft: CastDraft,
   context: {
     phase: string;
     connected: boolean;
     actor: string | null;
+    authorization: object | null;
     busy: unknown;
     paused: boolean;
   }
@@ -67,6 +94,8 @@ export function canSubmitReply(
     context.connected &&
     context.phase === 'active' &&
     context.actor === draft.actor &&
+    context.authorization !== null &&
+    context.authorization === draft.authorization &&
     inspectReplyText(draft.text).valid;
 }
 
