@@ -1,3 +1,4 @@
+import { castRemovalKey } from './castRemoval';
 import { useSyncExternalStore } from 'react';
 import { type Cast, type Network, getEvents, getShardHeads, toCast } from './api';
 
@@ -73,6 +74,21 @@ class Firehose {
     this.listeners.forEach((l) => l());
   }
 
+  confirmRemoval(fid: string, hash: string): void {
+    const target = castRemovalKey(fid, hash);
+
+    if (!target) {
+      throw new Error('Invalid confirmed removal');
+    }
+
+    if (this.snapshot.removed.has(target)) return;
+
+    const removed = new Set(this.snapshot.removed);
+    removed.add(target);
+
+    this.emit({ removed });
+  }
+
   private start() {
     this.running = true;
     this.tick();
@@ -139,8 +155,12 @@ class Firehose {
           acts.push({ kind: 'follow', fid: msg.data.fid, network: this.network, ts: (1609459200 + msg.data.timestamp) * 1000, targetFid: l.targetFid });
         }
       } else if (type === 'MESSAGE_TYPE_CAST_REMOVE') {
-        const target = msg.data.castRemoveBody?.targetHash;
-        if (target) {
+        const target = castRemovalKey(
+          msg.data.fid,
+          msg.data.castRemoveBody?.targetHash
+        );
+
+        if (target && !removed.has(target)) {
           if (removed === this.snapshot.removed) removed = new Set(removed);
           removed.add(target);
         }
@@ -163,4 +183,13 @@ function hose(network: Network) {
 export function useFirehose(network: Network): FirehoseSnapshot {
   const h = hose(network);
   return useSyncExternalStore(h.subscribe, () => h.snapshot);
+}
+
+
+// Called only after exact dual-node removal confirmation.
+export function recordConfirmedCastRemoval(
+  fid: string,
+  hash: string
+): void {
+  hose('hypersnap').confirmRemoval(fid, hash);
 }

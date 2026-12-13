@@ -1,4 +1,7 @@
 import {
+  recordConfirmedCastRemoval
+} from '../protocol/firehose';
+import {
   useEffect,
   useLayoutEffect,
   useRef,
@@ -15,7 +18,8 @@ type Registration =
   ReturnType<typeof createReactionRegistration>;
 
 type Operation =
-  'authorize' | 'reaction' | 'reply' | 'original' | 'revoke';
+  'authorize' | 'reaction' | 'reply' | 'original' |
+  'remove' | 'revoke';
 
 export function useReactionPublishing(
   session: HypersnapSession | undefined,
@@ -300,6 +304,38 @@ export function useReactionPublishing(
     return confirmed;
   }
 
+  async function removeCast(
+    target: ReactionTarget,
+    expectedActor: string,
+    expectedAuthorization: object
+  ): Promise<boolean> {
+    const snapshot = Object.freeze({ ...target });
+    let confirmed = false;
+
+    await run('remove', async signal => {
+      const active = registration.current;
+
+      if (!active?.canPublish() ||
+          authorizationRef.current !== expectedAuthorization ||
+          currentSession.current?.identity.fid !== expectedActor ||
+          snapshot.fid !== expectedActor) {
+        throw new Error('Deletion authorization changed');
+      }
+
+      const result = await active.removeCast(snapshot, signal);
+
+      recordConfirmedCastRemoval(
+        result.target.fid,
+        result.target.hash
+      );
+
+      confirmed = true;
+      setMessage('Cast deletion confirmed on both nodes.');
+    });
+
+    return confirmed;
+  }
+
   function revoke(): Promise<void> {
     return run('revoke', async signal => {
       if (!registration.current) {
@@ -326,6 +362,7 @@ export function useReactionPublishing(
     setRecast,
     publishReply,
     publishOriginalCast,
+    removeCast,
     authorization,
     revoke,
     cancel

@@ -1,4 +1,13 @@
 import {
+  createDeletionDraft,
+  canConfirmDeletion,
+  ownsDeletionTarget,
+  moveDeletionSelection,
+  type DeletionDraft
+} from './ui/deletionDraft';
+import { isRemovedCast } from './protocol/castRemoval';
+
+import {
   createReplyDraft,
   createOriginalCastDraft,
   inspectReplyText,
@@ -239,7 +248,7 @@ function Reader({
   );
 
   const candidates = merged.filter(c =>
-    !feed.removed.has(c.hash) &&
+    !isRemovedCast(feed.removed, c) &&
     (
       cartridge === 'live'
         ? (includeLiveReplies || !(c.parent || c.parentUrl))
@@ -285,16 +294,85 @@ function Reader({
 
   const [conversation, setConversation] =
     useState<Cast | null>(null);
-  const [replies, setReplies] = useState<Cast[]>([]);
+  const [cachedReplies, setReplies] = useState<Cast[]>([]);
+  const replies = cachedReplies.filter(
+    item => !isRemovedCast(feed.removed, item)
+  );
   const [replyIndex, setReplyIndex] = useState(0);
   const [repliesLoading, setRepliesLoading] = useState(false);
   const [repliesError, setRepliesError] = useState(false);
 
-  const reply = replies[replyIndex];
+  const reply = replies[
+    Math.min(replyIndex, Math.max(0, replies.length - 1))
+  ];
+
+  useLayoutEffect(() => {
+    if (replyIndex >= replies.length) {
+      setReplyIndex(Math.max(0, replies.length - 1));
+    }
+  }, [replyIndex, replies.length]);
 
   const [interactionOpen, setInteractionOpen] = useState(false);
   const [interactionSelection, setInteractionSelection] = useState(0);
   const reactionTarget = useRef<Cast | null>(null);
+
+  const [deletionDraft, setDeletionDraft] =
+    useState<DeletionDraft | null>(null);
+
+  const [deletionSelection, setDeletionSelection] = useState(0);
+  const [deletionPending, setDeletionPending] = useState(false);
+  const deletionLock = useRef(false);
+
+  const deletionReady = !!deletionDraft &&
+    !deletionPending &&
+    canConfirmDeletion(deletionDraft, {
+      ...publishing,
+      paused
+    });
+
+  function cancelDeletion() {
+    if (deletionLock.current) {
+      publishing.cancel();
+      return;
+    }
+
+    setDeletionDraft(null);
+  }
+
+  async function confirmDeletion() {
+    if (!deletionDraft ||
+        !deletionReady ||
+        deletionLock.current) return;
+
+    deletionLock.current = true;
+    setDeletionPending(true);
+
+    const snapshot = deletionDraft;
+
+    try {
+      const confirmed = await publishing.removeCast(
+        snapshot.target,
+        snapshot.actor,
+        snapshot.authorization
+      );
+
+      if (confirmed) {
+        setDeletionDraft(null);
+        setInteractionOpen(false);
+        reactionTarget.current = null;
+      }
+    } finally {
+      deletionLock.current = false;
+      setDeletionPending(false);
+    }
+  }
+
+  function selectDeletion(selection: number) {
+    if (paused) return;
+
+    if (selection === 0) cancelDeletion();
+    else if (selection === 1) void confirmDeletion();
+  }
 
   const [replyDraft, setReplyDraft] =
     useState<CastDraft | null>(null);
@@ -398,10 +476,25 @@ function Reader({
     useState<Cast | null>(null);
   const [worldIndex, setWorldIndex] = useState(0);
 
-  const world = usePersonalWorld(personalWorld);
+  const worldResult = usePersonalWorld(personalWorld);
+  const world = {
+    ...worldResult,
+    casts: worldResult.casts.filter(
+      item => !isRemovedCast(feed.removed, item)
+    )
+  };
+
   const worldCast = personalWorld
-    ? world.casts[worldIndex]
+    ? world.casts[Math.min(
+        worldIndex, Math.max(0, world.casts.length - 1)
+      )]
     : undefined;
+
+  useLayoutEffect(() => {
+    if (worldIndex >= world.casts.length) {
+      setWorldIndex(Math.max(0, world.casts.length - 1));
+    }
+  }, [worldIndex, world.casts.length]);
 
   function enterPersonalWorld() {
     if (!character || paused) return;
@@ -415,6 +508,41 @@ function Reader({
   }
 
   const interactionTarget = conversation ? reply : cast;
+
+  const canDeleteTarget =
+    publishing.phase === 'active' &&
+    publishing.connected &&
+    !!publishing.authorization &&
+    !publishing.busy &&
+    !paused &&
+    ownsDeletionTarget(reactionTarget.current, publishing.actor) &&
+    !!reactionTarget.current &&
+    !isRemovedCast(feed.removed, reactionTarget.current);
+
+  // A cached conversation cannot resurrect a removed parent.
+  useLayoutEffect(() => {
+    const removedParent = (
+      conversation && isRemovedCast(feed.removed, conversation)
+    ) || conversationPath.some(frame =>
+      isRemovedCast(feed.removed, frame.parent)
+    );
+
+    if (removedParent) {
+      setConversation(null);
+      setConversationPath([]);
+      setFeedAnchor(null);
+      setReplies([]);
+      setReplyIndex(0);
+      setInteractionOpen(false);
+      reactionTarget.current = null;
+    }
+
+    if (reactionTarget.current &&
+        isRemovedCast(feed.removed, reactionTarget.current)) {
+      setInteractionOpen(false);
+      reactionTarget.current = null;
+    }
+  }, [feed.removed, conversation, conversationPath]);
   const branchPreview = useReplies(reply);
   const branchCount = branchPreview.result?.replies.length ?? 0;
 
@@ -570,6 +698,27 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
+    if (selection === 9) {
+      if (!canDeleteTarget ||
+          !reactionTarget.current ||
+          !publishing.actor ||
+          !publishing.authorization) return;
+
+      setDeletionDraft(createDeletionDraft(
+        reactionTarget.current,
+        publishing.actor,
+        publishing.authorization
+      ));
+
+      setDeletionSelection(0);
+      return;
+    }
+
+    if (selection === 2) {
+      setInteractionOpen(false);
+      return;
+    }
+
     if (selection === 8) {
       if (paused ||
           cartridge !== 'live' ||
@@ -655,6 +804,20 @@ function Reader({
   function dispatch(action: InputAction) {
     if (paused) return;
 
+    if (deletionDraft) {
+      if (action === 'eject') {
+        cancelDeletion();
+      } else if (deletionLock.current) {
+        return;
+      } else if (action === 'explore') {
+        selectDeletion(deletionSelection);
+      } else if (action === 'next' || action === 'previous') {
+        setDeletionSelection(moveDeletionSelection(action));
+      }
+
+      return;
+    }
+
     if (replyDraft) {
       if (action === 'eject') {
         cancelReply();
@@ -710,6 +873,7 @@ function Reader({
           : [2];
 
         if (cartridge === 'live') available.push(8);
+        if (canDeleteTarget) available.push(9);
 
         setInteractionSelection(current => {
           const index = available.indexOf(current);
@@ -779,6 +943,27 @@ function Reader({
     const onKey = (event: KeyboardEvent) => {
       if (paused || event.defaultPrevented ||
           event.isComposing) return;
+
+      if (deletionDraft) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          cancelDeletion();
+        } else if ([
+          'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'
+        ].includes(event.key)) {
+          event.preventDefault();
+
+          if (!deletionLock.current) {
+            setDeletionSelection(moveDeletionSelection(
+              event.key === 'ArrowRight' ||
+              event.key === 'ArrowDown' ? 'next' : 'previous'
+            ));
+          }
+        }
+
+        // Native button activation only. No global Enter deletion.
+        return;
+      }
 
       if (replyDraft) {
         const target = event.target;
@@ -878,7 +1063,8 @@ function Reader({
     branchPreview, replyPreview,
     character, interactionOpen, interactionSelection,
     personalWorld, world, worldIndex, publishing,
-    replyDraft, replySubmitting, composerSelection
+    replyDraft, replySubmitting, composerSelection,
+    deletionDraft, deletionSelection, deletionPending, deletionReady
   ]);
 
   if (personalWorld) {
@@ -938,6 +1124,75 @@ function Reader({
         onExplore={enterPersonalWorld}
         onReturn={() => setCharacter(null)}
       />
+    );
+  }
+
+  if (deletionDraft) {
+    return (
+      <section className="cast reply-composer">
+        <small className="conversation-label">
+          DELETE CAST
+        </small>
+
+        <section className="reply-parent-preview">
+          <small>Hypersnap #{deletionDraft.actor}</small>
+          <small>{deletionDraft.target.hash}</small>
+          <p>{deletionDraft.text}</p>
+        </section>
+
+        <p>
+          Remove this cast from Hypersnap?
+          Copies retained elsewhere may remain accessible.
+        </p>
+
+        {!deletionReady && !deletionPending && (
+          <small role="alert">
+            Deletion unavailable. Verify any unresolved operation.
+          </small>
+        )}
+
+        {[
+          deletionPending ? 'Cancel pending deletion' : 'Cancel',
+          'Confirm deletion'
+        ].map((label, i) => (
+          <button
+            key={i}
+            type="button"
+            className={
+              deletionSelection === i
+                ? 'interaction-option selected'
+                : 'interaction-option'
+            }
+            disabled={paused || (i === 1 && !deletionReady)}
+            onFocus={() => {
+              if (!deletionLock.current) setDeletionSelection(i);
+            }}
+            onKeyDown={event => {
+              if (event.repeat &&
+                  (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault();
+              }
+            }}
+            onClick={() => selectDeletion(i)}
+          >
+            {deletionSelection === i ? '◆' : '◇'} {label}
+          </button>
+        ))}
+
+        {deletionPending && (
+          <small role="status">
+            Confirming deletion on both nodes…
+          </small>
+        )}
+
+        {publishing.message && (
+          <small role="status">{publishing.message}</small>
+        )}
+
+        <p className="gamepad-hints">
+          D-pad Navigate · ✕ Select · ○ Cancel
+        </p>
+      </section>
     );
   }
 
@@ -1088,17 +1343,20 @@ function Reader({
           'Recast',
           'Undo recast',
           'Reply',
-          'Compose cast'
+          'Compose cast',
+          'Delete cast'
         ]
           .map((option, i) => (
           <button
             key={option}
+            hidden={i === 9 && !canDeleteTarget}
             className={
               i === interactionSelection
                 ? 'interaction-option selected'
                 : 'interaction-option'
             }
             disabled={
+              (i === 9 && !canDeleteTarget) ||
               (i === 0 && !reactionTarget.current) ||
               (i === 1 && !conversationAvailable) ||
               (i >= 3 && (
@@ -1309,6 +1567,10 @@ function Reader({
         >
           Compose cast
         </button>
+      )}
+
+      {publishing.message && (
+        <small role="status">{publishing.message}</small>
       )}
 
       {cast ? (
