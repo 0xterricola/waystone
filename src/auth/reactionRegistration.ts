@@ -43,6 +43,8 @@ import {
 import type { HypersnapSession } from './hypersnap';
 import {
   encodeReplyMessageData,
+  encodeOriginalCastMessageData,
+  encodeCastRemoveMessageData,
   validateReplyText
 } from '../protocol/replyMessage';
 
@@ -751,13 +753,23 @@ export function createReactionRegistration(
     return setReaction(target, 'recast', recast, signal);
   }
 
-  async function publishReply(
-    parent: ReactionTarget,
-    text: string,
+  type CastOperation =
+    | { readonly kind: 'original'; readonly text: string }
+    | {
+        readonly kind: 'reply';
+        readonly parent: ReactionTarget;
+        readonly text: string;
+      }
+    | {
+        readonly kind: 'remove';
+        readonly target: ReactionTarget;
+      };
+
+  async function executeCast(
+    operation: CastOperation,
     signal: AbortSignal
   ) {
     signal.throwIfAborted();
-    validateReplyText(text);
 
     if (reactionPending) {
       throw new Error('Reaction operation already pending');
@@ -778,12 +790,6 @@ export function createReactionRegistration(
     }
 
     const generation = state.generation;
-
-    const snapshot = Object.freeze({
-      fid: parent.fid,
-      hash: parent.hash.toLowerCase()
-    });
-
     const custody = session.proof.address.toLowerCase();
 
     const cancellation = new AbortController();
@@ -805,20 +811,43 @@ export function createReactionRegistration(
         session!.identity.fid !== fid ||
         session!.proof.address.toLowerCase() !== custody
       ) {
-        throw new Error('Publishing authorization changed or expired');
+        throw new Error(
+          'Publishing authorization changed or expired'
+        );
       }
 
       return clock();
     }
 
-    // Validate the entire immutable intent before network reads.
-    encodeReplyMessageData({
-      fid,
-      parentFid: snapshot.fid,
-      parentHash: snapshot.hash,
-      text,
-      timestamp: farcasterTimestamp(guard())
-    });
+    function encode(timestamp: number): Uint8Array {
+      if (operation.kind === 'original') {
+        return encodeOriginalCastMessageData({
+          fid: fid!,
+          text: operation.text,
+          timestamp
+        });
+      }
+
+      if (operation.kind === 'reply') {
+        return encodeReplyMessageData({
+          fid: fid!,
+          parentFid: operation.parent.fid,
+          parentHash: operation.parent.hash,
+          text: operation.text,
+          timestamp
+        });
+      }
+
+      return encodeCastRemoveMessageData({
+        fid: fid!,
+        targetFid: operation.target.fid,
+        targetHash: operation.target.hash,
+        timestamp
+      });
+    }
+
+    // Validate ownership and wire intent before any network reads.
+    encode(farcasterTimestamp(guard()));
 
     reactionPending = true;
     reactionController = cancellation;
@@ -828,11 +857,17 @@ export function createReactionRegistration(
     try {
       guard();
 
-      await deps.reactions.confirmTarget(
-        snapshot, operationSignal
-      );
+      if (operation.kind !== 'original') {
+        const target = operation.kind === 'reply'
+          ? operation.parent
+          : operation.target;
 
-      guard();
+        await deps.reactions.confirmTarget(
+          target, operationSignal
+        );
+
+        guard();
+      }
 
       await deps.signers.confirmSigner({
         fid,
@@ -847,13 +882,7 @@ export function createReactionRegistration(
       }
 
       const envelope = await signMessageEnvelope(
-        encodeReplyMessageData({
-          fid,
-          parentFid: snapshot.fid,
-          parentHash: snapshot.hash,
-          text,
-          timestamp
-        }),
+        encode(timestamp),
         postingKey
       );
 
@@ -863,9 +892,7 @@ export function createReactionRegistration(
         fid,
         hash: envelope.hash,
         signer: postingKey.publicKey,
-        timestamp,
-        parent: snapshot,
-        text
+        timestamp
       });
 
       lastReactionTimestamp = timestamp;
@@ -878,20 +905,50 @@ export function createReactionRegistration(
       guard();
 
       if (submission.status === 'rejected') {
-        throw new Error('Reply submission rejected');
+        const label = operation.kind === 'reply'
+          ? 'Reply'
+          : operation.kind === 'remove'
+            ? 'Cast removal'
+            : 'Original cast';
+
+        throw new Error(`${label} submission rejected`);
       }
 
       await deps.reconciliation.confirm(
         readSignal => {
           guard();
 
-          return deps.reactions.confirmReply(
-            expected, readSignal
+          if (operation.kind === 'original') {
+            return deps.reactions.confirmOriginalCast(
+              Object.freeze({
+                ...expected,
+                text: operation.text
+              }),
+              readSignal
+            );
+          }
+
+          if (operation.kind === 'reply') {
+            return deps.reactions.confirmReply(
+              Object.freeze({
+                ...expected,
+                parent: operation.parent,
+                text: operation.text
+              }),
+              readSignal
+            );
+          }
+
+          return deps.reactions.confirmCastRemoval(
+            Object.freeze({
+              ...expected,
+              target: operation.target
+            }),
+            readSignal
           );
         },
         confirmed => {
           guard();
-
           return confirmed === true;
         },
         operationSignal
@@ -899,12 +956,8 @@ export function createReactionRegistration(
 
       guard();
 
-      return {
-        status: 'confirmed' as const,
-        parent: snapshot,
-        messageHash: envelope.hash,
-        evidence: 'matching-reply-on-both-nodes' as const
-      };
+      return envelope.hash;
+
     } catch (error) {
       if (dispatched) {
         advance({ type: 'fail', generation });
@@ -912,10 +965,90 @@ export function createReactionRegistration(
       }
 
       throw error;
+
     } finally {
       reactionController = null;
       reactionPending = false;
     }
+  }
+
+  async function publishReply(
+    parent: ReactionTarget,
+    text: string,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+    validateReplyText(text);
+
+    const snapshot = Object.freeze({
+      fid: parent.fid,
+      hash: parent.hash.toLowerCase()
+    });
+
+    const messageHash = await executeCast(
+      Object.freeze({
+        kind: 'reply' as const,
+        parent: snapshot,
+        text
+      }),
+      signal
+    );
+
+    return {
+      status: 'confirmed' as const,
+      parent: snapshot,
+      messageHash,
+      evidence: 'matching-reply-on-both-nodes' as const
+    };
+  }
+
+  async function publishOriginalCast(
+    text: string,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+    validateReplyText(text);
+
+    const messageHash = await executeCast(
+      Object.freeze({
+        kind: 'original' as const,
+        text
+      }),
+      signal
+    );
+
+    return {
+      status: 'confirmed' as const,
+      messageHash,
+      evidence: 'matching-original-cast-on-both-nodes' as const
+    };
+  }
+
+  async function removeCast(
+    target: ReactionTarget,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+
+    const snapshot = Object.freeze({
+      fid: target.fid,
+      hash: target.hash.toLowerCase()
+    });
+
+    const messageHash = await executeCast(
+      Object.freeze({
+        kind: 'remove' as const,
+        target: snapshot
+      }),
+      signal
+    );
+
+    return {
+      status: 'confirmed' as const,
+      target: snapshot,
+      messageHash,
+      evidence: 'matching-removal-and-absence-on-both-nodes' as const
+    };
   }
 
   function canPublish(): boolean {
@@ -932,6 +1065,8 @@ export function createReactionRegistration(
     setLike,
     setRecast,
     publishReply,
+    publishOriginalCast,
+    removeCast,
     cancelReaction,
     getState,
     canPublish

@@ -126,6 +126,8 @@ function fixture(options = {}) {
   let activeLike = options.initialLike ?? { liked: false };
   let submittedReaction;
   let submittedReply;
+  let submittedOriginal;
+  let submittedRemoval;
   let replyReads = 0;
 
   const session = {
@@ -164,12 +166,49 @@ function fixture(options = {}) {
 
       reactions: {
         async confirmTarget(parent) {
+          if (parent.fid === session.identity.fid) {
+            assert.equal(
+              parent.hash,
+              '0x' + 'cd'.repeat(20)
+            );
+
+            if (options.onOwnedTarget) {
+              options.onOwnedTarget();
+            }
+
+            if (options.ownedTargetUnavailable) {
+              throw new Error('Owned target unavailable');
+            }
+
+            return;
+          }
+
           assert.equal(parent.fid, '4167');
           assert.equal(parent.hash, '0x' + 'ab'.repeat(20));
 
           if (options.parentUnavailable) {
             throw new Error('Parent unavailable');
           }
+        },
+
+        async confirmOriginalCast(expected) {
+          assert.deepEqual(expected, submittedOriginal);
+
+          if (options.castUnconfirmed) {
+            throw new Error('Cast not confirmed');
+          }
+
+          return true;
+        },
+
+        async confirmCastRemoval(expected) {
+          assert.deepEqual(expected, submittedRemoval);
+
+          if (options.castUnconfirmed) {
+            throw new Error('Removal not confirmed');
+          }
+
+          return true;
         },
 
         async confirmReply(expected) {
@@ -290,6 +329,26 @@ function fixture(options = {}) {
               messageFields.get(5)
             );
 
+            if (!body.has(3)) {
+              assert.deepEqual([...body.keys()], [4]);
+
+              submittedOriginal = {
+                fid: String(messageFields.get(2)),
+                hash: '0x' + Buffer.from(
+                  envelopeFields.get(2)
+                ).toString('hex'),
+                signer: generatedKey.publicKey,
+                timestamp: messageFields.get(3),
+                text: new TextDecoder().decode(body.get(4))
+              };
+
+              options.onCastSubmit?.();
+
+              return {
+                status: options.castSubmissionStatus ?? 'accepted'
+              };
+            }
+
             const parent = decodeReactionFields(body.get(3));
 
             assert.deepEqual([...body.keys()], [3, 4]);
@@ -316,6 +375,37 @@ function fixture(options = {}) {
 
             return {
               status: options.replySubmissionStatus ?? 'accepted'
+            };
+          }
+
+          if (messageFields.get(1) === 2) {
+            const body = decodeReactionFields(
+              messageFields.get(6)
+            );
+
+            assert.deepEqual([...body.keys()], [1]);
+
+            const fid = String(messageFields.get(2));
+
+            submittedRemoval = {
+              fid,
+              hash: '0x' + Buffer.from(
+                envelopeFields.get(2)
+              ).toString('hex'),
+              signer: generatedKey.publicKey,
+              timestamp: messageFields.get(3),
+              target: {
+                fid,
+                hash: '0x' + Buffer.from(
+                  body.get(1)
+                ).toString('hex')
+              }
+            };
+
+            options.onCastSubmit?.();
+
+            return {
+              status: options.castSubmissionStatus ?? 'accepted'
             };
           }
 
@@ -1429,6 +1519,317 @@ test('same-second duplicate reply prevents another write', async () => {
 
   await f.run();
   await f.publishReply('hello');
+
+  await assert.rejects(
+    f.publishReply('hello'),
+    /timestamp conflict/
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+const ownedCast = Object.freeze({
+  fid: '21024',
+  hash: '0x' + 'cd'.repeat(20)
+});
+
+const castSignal = () => new AbortController().signal;
+
+const castOperations = [
+  {
+    name: 'original cast',
+    execute: (f, signal = castSignal()) =>
+      f.registration.publishOriginalCast(
+        'Waystone original 👋', signal
+      ),
+    evidence: 'matching-original-cast-on-both-nodes'
+  },
+  {
+    name: 'cast removal',
+    execute: (f, signal = castSignal()) =>
+      f.registration.removeCast(ownedCast, signal),
+    evidence: 'matching-removal-and-absence-on-both-nodes'
+  }
+];
+
+for (const operation of castOperations) {
+  test(`${operation.name} confirms exact signed intent`, async () => {
+    const f = fixture();
+
+    await f.run();
+
+    const result = await operation.execute(f);
+
+    assert.equal(result.status, 'confirmed');
+    assert.equal(result.evidence, operation.evidence);
+    assert.match(result.messageHash, /^0x[0-9a-f]{40}$/);
+    assert.equal(f.submissions, 2);
+    assert.equal(f.registration.canPublish(), true);
+
+    if (operation.name === 'cast removal') {
+      assert.deepEqual(result.target, ownedCast);
+    }
+  });
+
+  test(`${operation.name} requires active authorization`, async () => {
+    const f = fixture();
+
+    await assert.rejects(
+      operation.execute(f),
+      /authorization inactive/
+    );
+
+    assert.equal(f.submissions, 0);
+  });
+
+  test(`${operation.name} reconciles unknown submission once`, async () => {
+    const f = fixture({
+      castSubmissionStatus: 'unknown'
+    });
+
+    await f.run();
+
+    assert.equal(
+      (await operation.execute(f)).status,
+      'confirmed'
+    );
+
+    assert.equal(f.submissions, 2);
+  });
+
+  test(`${operation.name} uncertainty blocks subsequent publishing`, async () => {
+    const f = fixture({ castUnconfirmed: true });
+
+    await f.run();
+    await assert.rejects(operation.execute(f));
+
+    assert.equal(f.submissions, 2);
+    assert.equal(
+      f.registration.getState().phase,
+      'uncertain'
+    );
+
+    await assert.rejects(
+      f.publishReply('another'),
+      /authorization inactive/
+    );
+
+    assert.equal(f.submissions, 2);
+  });
+
+  test(`${operation.name} rejection preserves uncertainty`, async () => {
+    const f = fixture({
+      castSubmissionStatus: 'rejected'
+    });
+
+    await f.run();
+
+    await assert.rejects(
+      operation.execute(f),
+      /submission rejected/
+    );
+
+    assert.equal(f.submissions, 2);
+    assert.equal(
+      f.registration.getState().phase,
+      'uncertain'
+    );
+  });
+
+  test(`${operation.name} shares the publishing lock`, async () => {
+    const f = fixture();
+
+    await f.run();
+
+    const pending = operation.execute(f);
+
+    await assert.rejects(
+      f.publishReply('another'),
+      /already pending/
+    );
+
+    await assert.rejects(
+      f.revoke(),
+      /still pending/
+    );
+
+    await pending;
+
+    assert.equal(f.submissions, 2);
+  });
+
+  test(`${operation.name} cancellation before dispatch prevents writes`, async () => {
+    const f = fixture();
+
+    await f.run();
+
+    const pending = operation.execute(f);
+
+    assert.equal(
+      f.registration.cancelReaction(),
+      true
+    );
+
+    await assert.rejects(pending);
+
+    assert.equal(f.submissions, 1);
+    assert.equal(f.registration.canPublish(), true);
+  });
+
+  test(`${operation.name} cancellation after dispatch preserves uncertainty`, async () => {
+    const controller = new AbortController();
+
+    const f = fixture({
+      onCastSubmit: () => controller.abort()
+    });
+
+    await f.run();
+
+    await assert.rejects(
+      operation.execute(f, controller.signal)
+    );
+
+    assert.equal(f.submissions, 2);
+    assert.equal(
+      f.registration.getState().phase,
+      'uncertain'
+    );
+  });
+
+  test(`${operation.name} shares the timestamp guard`, async () => {
+    const f = fixture();
+
+    await f.run();
+    await operation.execute(f);
+
+    await assert.rejects(
+      operation.execute(f),
+      /timestamp conflict/
+    );
+
+    assert.equal(f.submissions, 2);
+  });
+
+  test(`${operation.name} pre-aborted request performs no write`, async () => {
+    const f = fixture();
+
+    await f.run();
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await assert.rejects(
+      operation.execute(f, controller.signal)
+    );
+
+    assert.equal(f.submissions, 1);
+  });
+}
+
+test('invalid original cast text performs no write', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  for (const text of ['', '   ', 'a'.repeat(321), '\ud800']) {
+    await assert.rejects(
+      f.registration.publishOriginalCast(
+        text, castSignal()
+      )
+    );
+  }
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('foreign cast cannot be removed', async () => {
+  let targetReads = 0;
+
+  const f = fixture({
+    onOwnedTarget: () => targetReads++
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.registration.removeCast({
+      ...ownedCast,
+      fid: '4167'
+    }, castSignal()),
+    /Cannot remove another account/
+  );
+
+  assert.equal(targetReads, 0);
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('unavailable owned cast prevents removal', async () => {
+  const f = fixture({
+    ownedTargetUnavailable: true
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    f.registration.removeCast(
+      ownedCast, castSignal()
+    ),
+    /Owned target unavailable/
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('removal target is snapshotted before asynchronous reads', async () => {
+  const target = { ...ownedCast };
+
+  const f = fixture({
+    onOwnedTarget: () => {
+      target.hash = '0x' + 'ff'.repeat(20);
+      target.fid = '4167';
+    }
+  });
+
+  await f.run();
+
+  const result = await f.registration.removeCast(
+    target, castSignal()
+  );
+
+  assert.deepEqual(result.target, ownedCast);
+  assert.equal(f.submissions, 2);
+});
+
+test('original cast blocks same-second removal', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  await f.registration.publishOriginalCast(
+    'hello', castSignal()
+  );
+
+  await assert.rejects(
+    f.registration.removeCast(
+      ownedCast, castSignal()
+    ),
+    /timestamp conflict/
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+test('removal blocks same-second reply', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  await f.registration.removeCast(
+    ownedCast, castSignal()
+  );
 
   await assert.rejects(
     f.publishReply('hello'),
