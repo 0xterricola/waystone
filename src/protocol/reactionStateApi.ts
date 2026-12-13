@@ -21,6 +21,22 @@ export type LikeState =
       readonly timestamp: number;
     };
 
+export interface ExpectedOriginalCast {
+  readonly fid: string;
+  readonly hash: string;
+  readonly signer: string;
+  readonly timestamp: number;
+  readonly text: string;
+}
+
+export interface ExpectedCastRemoval {
+  readonly fid: string;
+  readonly hash: string;
+  readonly signer: string;
+  readonly timestamp: number;
+  readonly target: ReactionTarget;
+}
+
 export interface ExpectedReply {
   readonly fid: string;
   readonly hash: string;
@@ -140,6 +156,89 @@ export function parseConfirmedReply(
   }
 }
 
+export function parseConfirmedOriginalCast(
+  payload: unknown,
+  expected: ExpectedOriginalCast
+): void {
+  const message = object(payload);
+  const data = object(message.data);
+  const body = object(data.castAddBody);
+
+  if (
+    data.type !== 'MESSAGE_TYPE_CAST_ADD' ||
+    data.network !== 'FARCASTER_NETWORK_MAINNET' ||
+    fid(data.fid) !== expected.fid ||
+    hex(message.hash, 20) !== expected.hash ||
+    hex(message.signer, 32) !== expected.signer ||
+    message.hashScheme !== 'HASH_SCHEME_BLAKE3' ||
+    message.signatureScheme !== 'SIGNATURE_SCHEME_ED25519' ||
+    data.timestamp !== expected.timestamp ||
+    body.text !== expected.text ||
+    (body.parentCastId !== undefined && body.parentCastId !== null) ||
+    (body.parentUrl !== undefined && body.parentUrl !== null) ||
+    (body.type !== undefined && body.type !== 'CAST') ||
+    (body.formatVersion !== undefined && body.formatVersion !== 0) ||
+    (body.chain !== undefined && body.chain !== null)
+  ) {
+    throw new Error('Original cast confirmation mismatch');
+  }
+
+  for (const field of [
+    'mentions', 'mentionsPositions',
+    'embeds', 'embedsDeprecated'
+  ]) {
+    const value = body[field];
+
+    if (value !== undefined &&
+        (!Array.isArray(value) || value.length !== 0)) {
+      throw new Error('Unexpected original cast metadata');
+    }
+  }
+}
+
+function removalTargetHash(value: unknown): string {
+  // Production CAST_REMOVE bodies use canonical base64.
+  if (typeof value !== 'string' ||
+      !/^[A-Za-z0-9+/]{27}=$/.test(value)) {
+    throw new Error('Invalid removal target encoding');
+  }
+
+  const binary = atob(value);
+
+  if (binary.length !== 20 || btoa(binary) !== value) {
+    throw new Error('Noncanonical removal target encoding');
+  }
+
+  return '0x' + Array.from(
+    binary,
+    byte => byte.charCodeAt(0).toString(16).padStart(2, '0')
+  ).join('');
+}
+
+export function parseConfirmedCastRemoval(
+  payload: unknown,
+  expected: ExpectedCastRemoval
+): void {
+  const message = object(payload);
+  const data = object(message.data);
+  const body = object(data.castRemoveBody);
+
+  if (
+    data.type !== 'MESSAGE_TYPE_CAST_REMOVE' ||
+    data.network !== 'FARCASTER_NETWORK_MAINNET' ||
+    fid(data.fid) !== expected.fid ||
+    expected.target.fid !== expected.fid ||
+    hex(message.hash, 20) !== expected.hash ||
+    hex(message.signer, 32) !== expected.signer ||
+    message.hashScheme !== 'HASH_SCHEME_BLAKE3' ||
+    message.signatureScheme !== 'SIGNATURE_SCHEME_ED25519' ||
+    data.timestamp !== expected.timestamp ||
+    removalTargetHash(body.targetHash) !== expected.target.hash
+  ) {
+    throw new Error('Cast removal confirmation mismatch');
+  }
+}
+
 export function parseActiveReaction(
   payload: unknown,
   actor: string,
@@ -230,7 +329,7 @@ export function createReactionStateApi(
     node: typeof NODES[number],
     path: string,
     signal: AbortSignal,
-    allowAbsent = false
+    allowAbsent: boolean | 'cast' = false
   ): Promise<unknown> {
     signal.throwIfAborted();
 
@@ -259,7 +358,11 @@ export function createReactionStateApi(
       requestSignal.throwIfAborted();
 
       if (
-        payload.error === 'Failed to get reaction' &&
+        payload.error === (
+          allowAbsent === 'cast'
+            ? 'Failed to get cast'
+            : 'Failed to get reaction'
+        ) &&
         typeof payload.error_detail === 'string' &&
         payload.error_detail.startsWith(
           'status: NotFound, message: "cast not found",'
@@ -352,6 +455,108 @@ export function createReactionStateApi(
     return true;
   }
 
+  async function confirmOriginalCast(
+    expected: ExpectedOriginalCast,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    signal.throwIfAborted();
+
+    const snapshot: ExpectedOriginalCast = {
+      fid: fid(expected.fid),
+      hash: hex(expected.hash, 20),
+      signer: hex(expected.signer, 32),
+      timestamp: expected.timestamp,
+      text: expected.text
+    };
+
+    if (!Number.isInteger(snapshot.timestamp) ||
+        snapshot.timestamp <= 0 ||
+        snapshot.timestamp > 4294967295 ||
+        typeof snapshot.text !== 'string') {
+      throw new Error('Invalid original cast confirmation intent');
+    }
+
+    const path =
+      `/v1/castById?fid=${snapshot.fid}` +
+      `&hash=${snapshot.hash}`;
+
+    await Promise.all(
+      NODES.map(async node =>
+        parseConfirmedOriginalCast(
+          await read(node, path, signal),
+          snapshot
+        )
+      )
+    );
+
+    signal.throwIfAborted();
+    return true;
+  }
+
+  async function confirmCastRemoval(
+    expected: ExpectedCastRemoval,
+    signal: AbortSignal
+  ): Promise<boolean> {
+    signal.throwIfAborted();
+
+    const snapshot: ExpectedCastRemoval = {
+      fid: fid(expected.fid),
+      hash: hex(expected.hash, 20),
+      signer: hex(expected.signer, 32),
+      timestamp: expected.timestamp,
+      target: targetSnapshot(expected.target)
+    };
+
+    if (snapshot.target.fid !== snapshot.fid ||
+        !Number.isInteger(snapshot.timestamp) ||
+        snapshot.timestamp <= 0 ||
+        snapshot.timestamp > 4294967295) {
+      throw new Error('Invalid cast removal confirmation intent');
+    }
+
+    const historyPath =
+      `/v1/castsByFid?fid=${snapshot.fid}` +
+      '&pageSize=10&reverse=true';
+
+    const targetPath =
+      `/v1/castById?fid=${snapshot.target.fid}` +
+      `&hash=${snapshot.target.hash}`;
+
+    await Promise.all(
+      NODES.map(async node => {
+        const page = object(
+          await read(node, historyPath, signal)
+        );
+
+        if (!Array.isArray(page.messages) ||
+            page.messages.length > 10) {
+          throw new Error('Invalid cast history response');
+        }
+
+        const matches = page.messages.filter(value =>
+          object(value).hash === snapshot.hash
+        );
+
+        if (matches.length !== 1) {
+          throw new Error('Exact removal message not found');
+        }
+
+        parseConfirmedCastRemoval(matches[0], snapshot);
+
+        const target = await read(
+          node, targetPath, signal, 'cast'
+        );
+
+        if (target !== null) {
+          throw new Error('Removed cast remains available');
+        }
+      })
+    );
+
+    signal.throwIfAborted();
+    return true;
+  }
+
   async function getReaction(
     actor: string,
     target: ReactionTarget,
@@ -403,6 +608,8 @@ export function createReactionStateApi(
   return Object.freeze({
     confirmTarget,
     confirmReply,
+    confirmOriginalCast,
+    confirmCastRemoval,
     getReaction,
     getLike
   });

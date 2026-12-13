@@ -33,7 +33,8 @@ const registry = compile(
   { './identity': identity }
 );
 
-const { createReactionStateApi } = await import(
+const { createReactionStateApi , parseConfirmedOriginalCast, parseConfirmedCastRemoval
+} = await import(
   compile('../src/protocol/reactionStateApi.ts', {
     '../auth/identity': identity,
     '../auth/hypersnapRegistry': registry
@@ -594,4 +595,286 @@ test('pre-aborted reply confirmation performs no requests', async () => {
   );
 
   assert.equal(calls.length, 0);
+});
+
+const a13Original = Object.freeze({
+  fid: '21024',
+  hash: '0x' + '91'.repeat(20),
+  signer: '0x' + '92'.repeat(32),
+  timestamp: 187602731,
+  text: 'Waystone original 👋'
+});
+
+const a13Removal = Object.freeze({
+  fid: a13Original.fid,
+  hash: '0x' + '93'.repeat(20),
+  signer: a13Original.signer,
+  timestamp: a13Original.timestamp + 1,
+  target: Object.freeze({
+    fid: a13Original.fid,
+    hash: a13Original.hash
+  })
+});
+
+const a13Signal = () => new AbortController().signal;
+
+function a13Json(value, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
+
+function a13Message(expected, type, body) {
+  return {
+    hash: expected.hash,
+    signer: expected.signer,
+    hashScheme: 'HASH_SCHEME_BLAKE3',
+    signatureScheme: 'SIGNATURE_SCHEME_ED25519',
+    data: {
+      fid: Number(expected.fid),
+      timestamp: expected.timestamp,
+      network: 'FARCASTER_NETWORK_MAINNET',
+      type,
+      ...body
+    }
+  };
+}
+
+function a13Cast() {
+  return a13Message(
+    a13Original,
+    'MESSAGE_TYPE_CAST_ADD',
+    { castAddBody: { text: a13Original.text } }
+  );
+}
+
+function a13Remove() {
+  return a13Message(
+    a13Removal,
+    'MESSAGE_TYPE_CAST_REMOVE',
+    {
+      castRemoveBody: {
+        targetHash: Buffer.from(
+          a13Removal.target.hash.slice(2), 'hex'
+        ).toString('base64')
+      }
+    }
+  );
+}
+
+function a13Absent() {
+  return a13Json({
+    error: 'Failed to get cast',
+    error_detail:
+      'status: NotFound, message: "cast not found", details: [], metadata: MetadataMap { headers: {} }'
+  }, 400);
+}
+
+function a13RemovalTransport(url) {
+  return url.includes('/v1/castsByFid?')
+    ? a13Json({ messages: [a13Remove()] })
+    : a13Absent();
+}
+
+test('A13 original cast requires exact dual-node confirmation', async () => {
+  const calls = [];
+
+  const api = createReactionStateApi(async url => {
+    calls.push(url);
+    return a13Json(a13Cast());
+  });
+
+  assert.equal(
+    await api.confirmOriginalCast(a13Original, a13Signal()),
+    true
+  );
+
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(url =>
+    url.includes('/v1/castById?fid=21024&hash=' + a13Original.hash)
+  ));
+});
+
+for (const [name, mutate] of [
+  ['author', m => { m.data.fid = 1; }],
+  ['hash', m => { m.hash = '0x' + 'ff'.repeat(20); }],
+  ['signer', m => { m.signer = '0x' + 'ff'.repeat(32); }],
+  ['timestamp', m => { m.data.timestamp++; }],
+  ['network', m => { m.data.network = 'FARCASTER_NETWORK_TESTNET'; }],
+  ['message type', m => { m.data.type = 'MESSAGE_TYPE_CAST_REMOVE'; }],
+  ['text', m => { m.data.castAddBody.text += '!'; }],
+  ['parent', m => { m.data.castAddBody.parentCastId = a13Removal.target; }],
+  ['parent URL', m => { m.data.castAddBody.parentUrl = 'https://example.com'; }],
+  ['metadata', m => { m.data.castAddBody.mentions = [1]; }],
+  ['chain', m => { m.data.castAddBody.chain = {}; }],
+  ['format', m => { m.data.castAddBody.formatVersion = 1; }]
+]) {
+  test(`A13 original cast rejects substituted ${name}`, async () => {
+    const api = createReactionStateApi(async url => {
+      const message = a13Cast();
+
+      if (url.includes('haatz')) mutate(message);
+
+      return a13Json(message);
+    });
+
+    await assert.rejects(
+      api.confirmOriginalCast(a13Original, a13Signal())
+    );
+  });
+}
+
+test('A13 removal confirms exact message and absence on both nodes', async () => {
+  const calls = [];
+
+  const api = createReactionStateApi(async url => {
+    calls.push(url);
+    return a13RemovalTransport(url);
+  });
+
+  assert.equal(
+    await api.confirmCastRemoval(a13Removal, a13Signal()),
+    true
+  );
+
+  assert.equal(calls.length, 4);
+});
+
+for (const [name, mutate] of [
+  ['author', m => { m.data.fid = 1; }],
+  ['signer', m => { m.signer = '0x' + 'ff'.repeat(32); }],
+  ['timestamp', m => { m.data.timestamp++; }],
+  ['network', m => { m.data.network = 'FARCASTER_NETWORK_TESTNET'; }],
+  ['message type', m => { m.data.type = 'MESSAGE_TYPE_CAST_ADD'; }],
+  ['target', m => {
+    m.data.castRemoveBody.targetHash =
+      Buffer.alloc(20, 255).toString('base64');
+  }],
+  ['invalid base64', m => { m.data.castRemoveBody.targetHash = 'invalid'; }],
+  ['signature scheme', m => { m.signatureScheme = 'NONE'; }]
+]) {
+  test(`A13 removal rejects substituted ${name}`, async () => {
+    const api = createReactionStateApi(async url => {
+      if (url.includes('/v1/castsByFid?')) {
+        const message = a13Remove();
+
+        if (url.includes('haatz')) mutate(message);
+
+        return a13Json({ messages: [message] });
+      }
+
+      return a13Absent();
+    });
+
+    await assert.rejects(
+      api.confirmCastRemoval(a13Removal, a13Signal())
+    );
+  });
+}
+
+test('A13 absence alone cannot confirm deletion', async () => {
+  const api = createReactionStateApi(async url =>
+    url.includes('/v1/castsByFid?')
+      ? a13Json({ messages: [] })
+      : a13Absent()
+  );
+
+  await assert.rejects(
+    api.confirmCastRemoval(a13Removal, a13Signal())
+  );
+});
+
+test('A13 different removal hash cannot confirm deletion', async () => {
+  const message = a13Remove();
+  message.hash = '0x' + 'ff'.repeat(20);
+
+  const api = createReactionStateApi(async url =>
+    url.includes('/v1/castsByFid?')
+      ? a13Json({ messages: [message] })
+      : a13Absent()
+  );
+
+  await assert.rejects(
+    api.confirmCastRemoval(a13Removal, a13Signal())
+  );
+});
+
+test('A13 existing cast on either node prevents deletion confirmation', async () => {
+  const api = createReactionStateApi(async url =>
+    url.includes('/v1/castsByFid?')
+      ? a13Json({ messages: [a13Remove()] })
+      : url.includes('haatz')
+        ? a13Absent()
+        : a13Json(a13Cast())
+  );
+
+  await assert.rejects(
+    api.confirmCastRemoval(a13Removal, a13Signal())
+  );
+});
+
+test('A13 generic errors cannot establish cast absence', async () => {
+  for (const status of [400, 404, 429, 500, 503]) {
+    const api = createReactionStateApi(async url =>
+      url.includes('/v1/castsByFid?')
+        ? a13Json({ messages: [a13Remove()] })
+        : a13Json({ error: 'Unavailable' }, status)
+    );
+
+    await assert.rejects(
+      api.confirmCastRemoval(a13Removal, a13Signal())
+    );
+  }
+});
+
+test('A13 successful null response cannot establish absence', async () => {
+  const api = createReactionStateApi(async url =>
+    url.includes('/v1/castsByFid?')
+      ? a13Json({ messages: [a13Remove()] })
+      : a13Json(null)
+  );
+
+  await assert.rejects(
+    api.confirmCastRemoval(a13Removal, a13Signal())
+  );
+});
+
+test('A13 foreign removal target performs no requests', async () => {
+  let calls = 0;
+
+  const api = createReactionStateApi(async () => {
+    calls++;
+    throw new Error('Unexpected request');
+  });
+
+  await assert.rejects(
+    api.confirmCastRemoval({
+      ...a13Removal,
+      target: { ...a13Removal.target, fid: '1' }
+    }, a13Signal())
+  );
+
+  assert.equal(calls, 0);
+});
+
+test('A13 cancelled confirmation performs no requests', async () => {
+  let calls = 0;
+  const controller = new AbortController();
+  controller.abort();
+
+  const api = createReactionStateApi(async () => {
+    calls++;
+    throw new Error('Unexpected request');
+  });
+
+  await assert.rejects(
+    api.confirmOriginalCast(a13Original, controller.signal)
+  );
+
+  await assert.rejects(
+    api.confirmCastRemoval(a13Removal, controller.signal)
+  );
+
+  assert.equal(calls, 0);
 });
