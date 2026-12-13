@@ -8,8 +8,8 @@ Status: implementation in progress.
 - Initial publishing support targets Hypersnap only.
 - A separate wallet approval registers a fresh Ed25519 key.
 - The private key remains non-exportable and memory-only.
-- Protocol scopes are REACTION_ADD and REACTION_REMOVE.
-- These scopes permit likes and recasts; initial UI permits likes only.
+- Initial A10 protocol scopes were REACTION_ADD and REACTION_REMOVE.
+- A10 exposed likes; A11 added recasts using the same scopes.
 - Network TTL is a sliding 3600-second window.
 - Local authorization has an absolute maximum lifetime of one hour.
 - Existing account signers must never be modified.
@@ -103,3 +103,27 @@ transport, timestamp guard and uncertainty handling.
 Additions require exact active-message confirmation across
 both nodes. Removals establish observed reaction absence,
 not independent proof of removal-message inclusion.
+
+## A12: Publishing authorization expansion
+
+New publishing signers request exactly these message scopes:
+
+- CAST_ADD (1)
+- REACTION_ADD (3)
+- REACTION_REMOVE (4)
+
+CAST_ADD permits both replies and original casts at the
+protocol level. A12 restricts composition to parent-bound
+replies in the application, not through a protocol-enforced
+reply-only permission.
+
+The typed-data authorization, serialized KEY_ADD and remote
+signer confirmation must agree on the exact scope set.
+Missing, duplicate or additional scopes are rejected.
+
+CAST_REMOVE, LINK_ADD, LINK_REMOVE and profile modification
+permissions remain excluded.
+
+The one-hour local lifetime, remote TTL, memory-only key
+storage, explicit approval and revocation remain unchanged.
+Existing reaction-only signers are not automatically upgraded.

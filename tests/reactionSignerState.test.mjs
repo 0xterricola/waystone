@@ -42,6 +42,7 @@ const signer = {
   keyType: 1,
   nonce: 7,
   scopes: [
+    'MESSAGE_TYPE_CAST_ADD',
     'MESSAGE_TYPE_REACTION_ADD',
     'MESSAGE_TYPE_REACTION_REMOVE'
   ],
@@ -169,8 +170,26 @@ test('broader or incomplete scopes are rejected', () => {
     ['MESSAGE_TYPE_REACTION_ADD'],
     [
       'MESSAGE_TYPE_REACTION_ADD',
+      'MESSAGE_TYPE_REACTION_REMOVE'
+    ],
+    [
+      'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_REACTION_ADD',
       'MESSAGE_TYPE_REACTION_REMOVE',
-      'MESSAGE_TYPE_CAST_ADD'
+      'MESSAGE_TYPE_CAST_REMOVE'
+    ],
+    [
+      'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_REACTION_ADD',
+      'MESSAGE_TYPE_REACTION_ADD'
+    ],
+    [
+      'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_REACTION_REMOVE'
+    ],
+    [
+      'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_REACTION_ADD'
     ],
     [
       'MESSAGE_TYPE_REACTION_ADD',
@@ -225,4 +244,15 @@ test('unsafe numeric FIDs are rejected', () => {
     () => parse({ fid: Number.MAX_SAFE_INTEGER + 1 }),
     /Unsafe numeric FID/
   );
+});
+
+
+test('exact publishing scopes are accepted in any order', () => {
+  assert.doesNotThrow(() => parse({
+    scopes: [
+      'MESSAGE_TYPE_REACTION_REMOVE',
+      'MESSAGE_TYPE_CAST_ADD',
+      'MESSAGE_TYPE_REACTION_ADD'
+    ]
+  }));
 });

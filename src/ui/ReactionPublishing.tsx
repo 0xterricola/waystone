@@ -336,6 +336,9 @@ export function ReactionPublishingPanel({
         Separate wallet approval. One-hour local limit.
         Reaction-only key, held in memory.
         Supports likes, unlikes, recasts and undo recast.
+        Authorization also permits CAST_ADD, including replies
+        and original casts at the protocol level.
+        Cast deletion, profile changes and follows are not permitted.
         Closing this page can prevent remote revocation.
       </small>
     </section>

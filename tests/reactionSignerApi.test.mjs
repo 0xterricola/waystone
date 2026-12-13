@@ -65,6 +65,7 @@ const signer = {
   keyType: 1,
   source: 'SIGNER_SOURCE_OFFCHAIN',
   scopes: [
+    'MESSAGE_TYPE_CAST_ADD',
     'MESSAGE_TYPE_REACTION_ADD',
     'MESSAGE_TYPE_REACTION_REMOVE'
   ],
@@ -217,7 +218,7 @@ test('broader scopes from either node are rejected', async () => {
         ...signer,
         scopes: url.includes('haatz')
           ? signer.scopes
-          : [...signer.scopes, 'MESSAGE_TYPE_CAST_ADD']
+          : [...signer.scopes, 'MESSAGE_TYPE_CAST_REMOVE']
       }
     })
   );

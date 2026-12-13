@@ -114,7 +114,7 @@ test('wallet approves exact protocol payloads', async () => {
 
   assert.equal(request.primaryType, 'SignedKeyRequest');
   assert.equal(add.primaryType, 'KeyAdd');
-  assert.deepEqual(add.message.scopes, [3, 4]);
+  assert.deepEqual(add.message.scopes, [1, 3, 4]);
   assert.equal(add.message.ttl, 3600);
   assert.equal(add.message.fid, '21024');
   assert.equal(add.domain.chainId, 1);

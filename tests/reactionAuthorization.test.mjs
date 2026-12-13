@@ -53,7 +53,7 @@ async function signatures(value = input, signer = owner) {
 test('authorization requests exact reaction scopes', () => {
   const auth = createReactionAuthorization(input);
 
-  assert.deepEqual(auth.keyAdd.message.scopes, [3, 4]);
+  assert.deepEqual(auth.keyAdd.message.scopes, [1, 3, 4]);
   assert.equal(auth.keyAdd.message.ttl, 3600);
   assert.equal(auth.keyAdd.message.keyType, 1);
 });
