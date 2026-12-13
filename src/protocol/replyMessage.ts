@@ -3,12 +3,15 @@ const MAX_UINT32 = 4294967295;
 
 export const MAX_REPLY_BYTES = 320;
 
-export interface ReplyIntent {
+export interface OriginalCastIntent {
   readonly fid: string;
-  readonly parentFid: string;
-  readonly parentHash: string;
   readonly text: string;
   readonly timestamp: number;
+}
+
+export interface ReplyIntent extends OriginalCastIntent {
+  readonly parentFid: string;
+  readonly parentHash: string;
 }
 
 function parseFid(value: string): bigint {
@@ -109,29 +112,24 @@ export function validateReplyText(
   return encoded;
 }
 
-export function encodeReplyMessageData(
-  intent: ReplyIntent
+function encodeCastAdd(
+  intent: OriginalCastIntent,
+  parent?: Uint8Array
 ): Uint8Array {
   const fid = parseFid(intent.fid);
-  const parentFid = parseFid(intent.parentFid);
-  const parentHash = parseHash(intent.parentHash);
   const text = validateReplyText(intent.text);
 
   if (!Number.isInteger(intent.timestamp) ||
       intent.timestamp <= 0 ||
       intent.timestamp > MAX_UINT32) {
-    throw new Error('Invalid reply timestamp');
+    throw new Error('Invalid cast timestamp');
   }
 
-  const parent = Uint8Array.from([
-    ...uint(1, parentFid),
-    ...bytes(2, parentHash)
-  ]);
-
   // Standard plain-text CAST_ADD.
+  // Parent is present only for replies.
   // CastType and format_version retain protobuf defaults.
   const body = Uint8Array.from([
-    ...bytes(3, parent),
+    ...(parent ? bytes(3, parent) : []),
     ...bytes(4, text)
   ]);
 
@@ -142,4 +140,32 @@ export function encodeReplyMessageData(
     ...uint(4, 1n),
     ...bytes(5, body)
   ]);
+}
+
+export function encodeReplyMessageData(
+  intent: ReplyIntent
+): Uint8Array {
+  const parentFid = parseFid(intent.parentFid);
+  const parentHash = parseHash(intent.parentHash);
+
+  const parent = Uint8Array.from([
+    ...uint(1, parentFid),
+    ...bytes(2, parentHash)
+  ]);
+
+  return encodeCastAdd(intent, parent);
+}
+
+export function encodeOriginalCastMessageData(
+  intent: OriginalCastIntent
+): Uint8Array {
+  if ('parentFid' in intent ||
+      'parentHash' in intent ||
+      'parentCastId' in intent ||
+      'parentUrl' in intent ||
+      'parent' in intent) {
+    throw new Error('Original cast cannot contain a parent');
+  }
+
+  return encodeCastAdd(intent);
 }
