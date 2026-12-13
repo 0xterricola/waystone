@@ -1402,3 +1402,62 @@ html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
   gap: 6px;
   padding: 10px 0;
 }
+
+/* Parent-bound reply composition */
+.reply-composer {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.reply-parent-preview {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface-raised);
+  overflow-wrap: anywhere;
+}
+
+.reply-parent-preview p {
+  margin: 0;
+  max-height: 96px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.reply-composer textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 120px;
+  padding: 12px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface-raised);
+  color: inherit;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.reply-composer textarea:focus {
+  outline: 2px solid var(--ws-primary);
+  outline-offset: 2px;
+}
+
+.reply-composer small {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.reply-byte-count {
+  text-align: right;
+  color: var(--ws-text-muted);
+}
+
+.reply-byte-count.invalid {
+  font-weight: bold;
+  text-decoration: underline;
+}

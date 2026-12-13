@@ -14,7 +14,7 @@ import type {
 type Registration =
   ReturnType<typeof createReactionRegistration>;
 
-type Operation = 'authorize' | 'reaction' | 'revoke';
+type Operation = 'authorize' | 'reaction' | 'reply' | 'revoke';
 
 export function useReactionPublishing(
   session: HypersnapSession | undefined,
@@ -220,6 +220,32 @@ export function useReactionPublishing(
     return setReaction(target, 'recast', recast);
   }
 
+  async function publishReply(
+    parent: ReactionTarget,
+    text: string,
+    expectedActor: string
+  ): Promise<boolean> {
+    const snapshot = { ...parent };
+    let confirmed = false;
+
+    await run('reply', async signal => {
+      const active = registration.current;
+
+      if (!active?.canPublish() ||
+          currentSession.current?.identity.fid !== expectedActor) {
+        throw new Error('Reply publishing identity changed');
+      }
+
+      await active.publishReply(snapshot, text, signal);
+
+      confirmed = true;
+
+      setMessage('Reply confirmed on both nodes.');
+    });
+
+    return confirmed;
+  }
+
   function revoke(): Promise<void> {
     return run('revoke', async signal => {
       if (!registration.current) {
@@ -243,6 +269,7 @@ export function useReactionPublishing(
     authorize,
     setLike,
     setRecast,
+    publishReply,
     revoke,
     cancel
   };
@@ -299,7 +326,7 @@ export function ReactionPublishingPanel({
       {busy === 'authorize' && (
         <small>
           Connect your wallet and approve the two
-          reaction authorization signatures.
+          publishing authorization signatures.
         </small>
       )}
 
@@ -334,8 +361,8 @@ export function ReactionPublishingPanel({
 
       <small>
         Separate wallet approval. One-hour local limit.
-        Reaction-only key, held in memory.
-        Supports likes, unlikes, recasts and undo recast.
+        Restricted publishing key, held in memory.
+        Supports replies, likes, unlikes, recasts and undo recast.
         Authorization also permits CAST_ADD, including replies
         and original casts at the protocol level.
         Cast deletion, profile changes and follows are not permitted.

@@ -1,4 +1,12 @@
 import {
+  createReplyDraft,
+  inspectReplyText,
+  canSubmitReply,
+  moveReplySelection,
+  type ReplyDraft
+} from './ui/replyComposer';
+
+import {
   emptyPlayerSessions,
   connectPlayerSession,
   disconnectPlayerSession,
@@ -286,6 +294,105 @@ function Reader({
   const [interactionOpen, setInteractionOpen] = useState(false);
   const [interactionSelection, setInteractionSelection] = useState(0);
   const reactionTarget = useRef<Cast | null>(null);
+
+  const [replyDraft, setReplyDraft] =
+    useState<ReplyDraft | null>(null);
+
+  const [composerSelection, setComposerSelection] =
+    useState(0);
+
+  const [replySubmitting, setReplySubmitting] =
+    useState(false);
+
+  const replySubmitLock = useRef(false);
+  const replyInput = useRef<HTMLTextAreaElement>(null);
+
+  const draftStatus = replyDraft
+    ? inspectReplyText(replyDraft.text)
+    : null;
+
+  const replyReady = !!replyDraft &&
+    !replySubmitting &&
+    canSubmitReply(replyDraft, {
+      phase: publishing.phase,
+      actor: publishing.actor,
+      connected: publishing.connected,
+      busy: publishing.busy,
+      paused
+    });
+
+  useLayoutEffect(() => {
+    if (replyDraft && composerSelection === 0 && !paused) {
+      replyInput.current?.focus();
+    }
+  }, [!!replyDraft, composerSelection, paused]);
+
+  useLayoutEffect(() => {
+    if (replyDraft &&
+        !replySubmitting &&
+        (
+          !publishing.connected ||
+          publishing.actor !== replyDraft.actor ||
+          publishing.phase !== 'active'
+        )) {
+      setReplyDraft(null);
+    }
+  }, [
+    replyDraft, replySubmitting, publishing.connected,
+    publishing.actor, publishing.phase
+  ]);
+
+  async function submitReply() {
+    if (!replyDraft ||
+        !replyReady ||
+        replySubmitLock.current) {
+      return;
+    }
+
+    replySubmitLock.current = true;
+    setReplySubmitting(true);
+
+    const snapshot = replyDraft;
+
+    try {
+      const confirmed = await publishing.publishReply(
+        snapshot.parent,
+        snapshot.text,
+        snapshot.actor
+      );
+
+      if (confirmed) {
+        setReplyDraft(null);
+      }
+    } finally {
+      replySubmitLock.current = false;
+      setReplySubmitting(false);
+    }
+  }
+
+  function cancelReply() {
+    if (replySubmitLock.current) {
+      publishing.cancel();
+      return;
+    }
+
+    setReplyDraft(null);
+  }
+
+  function selectComposer(selection: number) {
+    if (paused) return;
+
+    if (selection === 0) {
+      if (!replySubmitLock.current) {
+        setComposerSelection(0);
+        replyInput.current?.focus();
+      }
+    } else if (selection === 1) {
+      void submitReply();
+    } else if (selection === 2) {
+      cancelReply();
+    }
+  }
   const [character, setCharacter] = useState<Cast | null>(null);
   const [personalWorld, setPersonalWorld] =
     useState<Cast | null>(null);
@@ -463,7 +570,7 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
-    if (selection >= 3 && selection <= 6) {
+    if (selection >= 3 && selection <= 7) {
       const target = reactionTarget.current;
 
       if (
@@ -482,6 +589,18 @@ function Reader({
         fid: String(target.fid),
         hash: target.hash
       };
+
+      if (selection === 7) {
+        if (!publishing.actor) return;
+
+        setReplyDraft(createReplyDraft({
+          ...selectedTarget,
+          text: target.text
+        }, publishing.actor));
+
+        setComposerSelection(0);
+        return;
+      }
 
       if (selection <= 4) {
         void publishing.setLike(
@@ -518,6 +637,24 @@ function Reader({
   function dispatch(action: InputAction) {
     if (paused) return;
 
+    if (replyDraft) {
+      if (action === 'eject') {
+        cancelReply();
+      } else if (replySubmitLock.current) {
+        return;
+      } else if (action === 'explore') {
+        selectComposer(composerSelection);
+      } else if (action === 'next' || action === 'previous') {
+        replyInput.current?.blur();
+
+        setComposerSelection(current =>
+          moveReplySelection(current, action)
+        );
+      }
+
+      return;
+    }
+
     if (personalWorld) {
       if (action === 'eject') {
         exitPersonalWorld();
@@ -549,8 +686,8 @@ function Reader({
         selectInteraction(interactionSelection);
       } else if (action === 'next' || action === 'previous') {
         const available = conversationAvailable
-          ? [0, 1, 2, 3, 4, 5, 6]
-          : [0, 2, 3, 4, 5, 6];
+          ? [0, 1, 2, 3, 4, 5, 6, 7]
+          : [0, 2, 3, 4, 5, 6, 7];
 
         setInteractionSelection(current => {
           const index = available.indexOf(current);
@@ -618,7 +755,50 @@ function Reader({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (paused || event.defaultPrevented) return;
+      if (paused || event.defaultPrevented ||
+          event.isComposing) return;
+
+      if (replyDraft) {
+        const target = event.target;
+
+        if (target instanceof HTMLTextAreaElement) {
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            target.blur();
+            setComposerSelection(0);
+          }
+
+          return;
+        }
+
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          cancelReply();
+        } else if (
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowDown'
+        ) {
+          event.preventDefault();
+
+          if (!replySubmitLock.current) {
+            setComposerSelection(current =>
+              moveReplySelection(
+                current,
+                event.key === 'ArrowRight' ||
+                event.key === 'ArrowDown'
+                  ? 'next'
+                  : 'previous'
+              )
+            );
+          }
+        }
+
+        // Never submit from the global Enter shortcut.
+        return;
+      }
+
       const target = event.target;
       if (
         target instanceof HTMLElement &&
@@ -674,7 +854,8 @@ function Reader({
     conversationPath, feedAnchor,
     branchPreview, replyPreview,
     character, interactionOpen, interactionSelection,
-    personalWorld, world, worldIndex, publishing
+    personalWorld, world, worldIndex, publishing,
+    replyDraft, replySubmitting, composerSelection
   ]);
 
   if (personalWorld) {
@@ -737,6 +918,112 @@ function Reader({
     );
   }
 
+  if (replyDraft && draftStatus) {
+    return (
+      <section className="cast reply-composer">
+        <small className="conversation-label">
+          COMPOSE REPLY
+        </small>
+
+        <section className="reply-parent-preview">
+          <small>REPLYING TO #{replyDraft.parent.fid}</small>
+          <small>{replyDraft.parent.hash}</small>
+          <p>{replyDraft.parentText}</p>
+        </section>
+
+        <small>
+          Acting as Hypersnap #{replyDraft.actor}
+        </small>
+
+        <textarea
+          ref={replyInput}
+          aria-label="Reply text"
+          value={replyDraft.text}
+          disabled={paused || replySubmitting}
+          maxLength={640}
+          rows={5}
+          placeholder="Write your reply…"
+          onFocus={() => setComposerSelection(0)}
+          onChange={event => {
+            const text = event.target.value;
+
+            setReplyDraft(current => current
+              ? { ...current, text }
+              : null
+            );
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Escape' &&
+                !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+
+            event.stopPropagation();
+          }}
+        />
+
+        <small
+          className={
+            draftStatus.remaining < 0
+              ? 'reply-byte-count invalid'
+              : 'reply-byte-count'
+          }
+        >
+          {draftStatus.bytes}/320 UTF-8 bytes
+        </small>
+
+        {!draftStatus.valid && replyDraft.text.length > 0 && (
+          <small role="alert">{draftStatus.error}</small>
+        )}
+
+        {[
+          'Edit reply',
+          'Publish reply',
+          replySubmitting
+            ? 'Cancel pending reply'
+            : 'Cancel'
+        ].map((label, i) => (
+          <button
+            key={i}
+            type="button"
+            className={
+              composerSelection === i
+                ? 'interaction-option selected'
+                : 'interaction-option'
+            }
+            disabled={
+              paused ||
+              (i === 0 && replySubmitting) ||
+              (i === 1 && !replyReady)
+            }
+            onClick={() => {
+              setComposerSelection(i);
+              selectComposer(i);
+            }}
+          >
+            {composerSelection === i ? '◆' : '◇'}
+            {' '}{label}
+          </button>
+        ))}
+
+        {replySubmitting && (
+          <small role="status">
+            Publishing and confirming reply…
+          </small>
+        )}
+
+        {publishing.message && (
+          <small role="status">{publishing.message}</small>
+        )}
+
+        <p className="gamepad-hints">
+          Keyboard Edit · D-pad Navigate · ✕ Select · ○ Cancel
+        </p>
+      </section>
+    );
+  }
+
   if (interactionOpen) {
     return (
       <section className="cast interaction-menu">
@@ -749,7 +1036,8 @@ function Reader({
           'Like cast',
           'Unlike cast',
           'Recast',
-          'Undo recast'
+          'Undo recast',
+          'Reply'
         ]
           .map((option, i) => (
           <button
