@@ -169,3 +169,42 @@ export function encodeOriginalCastMessageData(
 
   return encodeCastAdd(intent);
 }
+
+export interface CastRemoveIntent {
+  readonly fid: string;
+  readonly targetFid: string;
+  readonly targetHash: string;
+  readonly timestamp: number;
+}
+
+export function encodeCastRemoveMessageData(
+  intent: CastRemoveIntent
+): Uint8Array {
+  const fid = parseFid(intent.fid);
+  const owner = parseFid(intent.targetFid);
+  const targetHash = parseHash(intent.targetHash);
+
+  if (fid !== owner) {
+    throw new Error('Cannot remove another account’s cast');
+  }
+
+  if (!Number.isInteger(intent.timestamp) ||
+      intent.timestamp <= 0 ||
+      intent.timestamp > MAX_UINT32) {
+    throw new Error('Invalid cast removal timestamp');
+  }
+
+  // CAST_REMOVE is scoped to the actor's FID.
+  // targetFid is a local ownership assertion, not a wire field.
+  const body = Uint8Array.from([
+    ...bytes(1, targetHash)
+  ]);
+
+  return Uint8Array.from([
+    ...uint(1, 2n),
+    ...uint(2, fid),
+    ...uint(3, BigInt(intent.timestamp)),
+    ...uint(4, 1n),
+    ...bytes(6, body)
+  ]);
+}
