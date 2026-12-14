@@ -1553,26 +1553,6 @@ function Reader({
         </span>
       </div>
 
-      {cartridge === 'live' && (
-        <button
-          className="explore-conversation"
-          disabled={
-            paused ||
-            publishing.phase !== 'active' ||
-            !publishing.connected ||
-            !publishing.authorization ||
-            !!publishing.busy
-          }
-          onClick={() => selectInteraction(8)}
-        >
-          Compose cast
-        </button>
-      )}
-
-      {publishing.message && (
-        <small role="status">{publishing.message}</small>
-      )}
-
       {cast ? (
         <Post key={cast.hash} cast={cast} />
       ) : (
