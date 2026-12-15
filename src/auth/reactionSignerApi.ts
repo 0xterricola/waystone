@@ -10,18 +10,27 @@ import {
 
 import { readRegistryResponse } from './hypersnapRegistry';
 
-const NODES = Object.freeze([
+const HYPERSNAP_NODES = Object.freeze([
   'https://haatz.quilibrium.com',
   'https://hypersnap.imgnai.com'
 ] as const);
 
+const FARCASTER_NODES = Object.freeze([
+  'https://snap.farcaster.xyz:3381',
+  'https://crackle.farcaster.xyz:3381'
+] as const);
+
 type Transport = typeof fetch;
 
-export function createReactionSignerApi(
-  transport: Transport = fetch
+function createNetworkSignerApi(
+  network: 'hypersnap' | 'farcaster',
+  transport: Transport
 ) {
+  const nodes = network === 'farcaster'
+    ? FARCASTER_NODES
+    : HYPERSNAP_NODES;
   async function read(
-    node: typeof NODES[number],
+    node: typeof nodes[number],
     path: string,
     signal: AbortSignal,
     allowAbsent = false
@@ -99,10 +108,16 @@ export function createReactionSignerApi(
     fid: string,
     signal: AbortSignal
   ): Promise<SignerNonces> {
-    const path = signerNoncePath(fid);
+    const validatedPath = signerNoncePath(fid);
+
+    // Snapchain's strict serde_qs parser requires
+    // literal brackets, not URLSearchParams encoding.
+    const path = network === 'farcaster'
+      ? `/v1/signersByFid?fid=${fid}&pageSize=1&requesterFids[0]=${fid}`
+      : validatedPath;
 
     const [a, b] = await Promise.all(
-      NODES.map(async node =>
+      nodes.map(async node =>
         parseSignerNonces(
           await read(node, path, signal), fid
         )
@@ -137,7 +152,7 @@ export function createReactionSignerApi(
       `&signer=${snapshot.publicKey}`;
 
     const payloads = await Promise.all(
-      NODES.map(node => read(node, path, signal))
+      nodes.map(node => read(node, path, signal))
     );
 
     signal.throwIfAborted();
@@ -174,7 +189,7 @@ export function createReactionSignerApi(
       `/v1/signer?fid=${fid}&signer=${publicKey}`;
 
     const results = await Promise.all(
-      NODES.map(node =>
+      nodes.map(node =>
         read(node, path, signal, true)
       )
     );
@@ -189,4 +204,16 @@ export function createReactionSignerApi(
     confirmSigner,
     confirmSignerAbsent
   });
+}
+
+export function createReactionSignerApi(
+  transport: Transport = fetch
+) {
+  return createNetworkSignerApi('hypersnap', transport);
+}
+
+export function createFarcasterSignerApi(
+  transport: Transport = fetch
+) {
+  return createNetworkSignerApi('farcaster', transport);
 }
