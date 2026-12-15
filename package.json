@@ -7,11 +7,17 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "patch:waku": "node scripts/patch-waku.mjs",
+    "postinstall": "npm run patch:waku",
+    "prebuild": "npm run patch:waku",
+    "pretest": "npm run patch:waku",
+    "predev": "npm run patch:waku"
   },
   "dependencies": {
     "@farcaster/auth-client": "0.7.1",
     "@noble/hashes": "1.8.0",
+    "@waku/sdk": "0.0.36",
     "@walletconnect/universal-provider": "2.26.1",
     "hls.js": "1.7.5",
     "qrcode": "1.5.4",
@@ -26,5 +32,13 @@
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.6.3",
     "vite": "6.4.6"
+  },
+  "overrides": {
+    "@waku/enr": {
+      "@libp2p/crypto": "5.1.22"
+    },
+    "@waku/core": {
+      "uuid": "11.1.1"
+    }
   }
 }
