@@ -9,6 +9,13 @@ export type TransportPhase =
 
 export type SendOutcome = 'accepted' | 'unknown';
 
+export class TavernCleanupError extends Error {
+  constructor(readonly errors: readonly unknown[]) {
+    super('Tavern resource cleanup could not be confirmed');
+    this.name = 'TavernCleanupError';
+  }
+}
+
 export interface TavernConnection {
   send(
     payload: Uint8Array,
@@ -82,9 +89,13 @@ export function createTavernTransport(
   function release(): Promise<void> {
     if (!closing) {
       closing = (async () => {
-        const resource = await opening?.catch(
-          () => null
-        );
+        const resource = await opening?.catch(error => {
+          if (error instanceof TavernCleanupError) {
+            throw error;
+          }
+
+          return null;
+        });
 
         if (resource) await resource.close();
         connection = null;

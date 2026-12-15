@@ -3,8 +3,9 @@ import {
   type IdentityNetwork
 } from '../auth/identity';
 
-import type {
-  AuthenticatedPresenceFrame
+import {
+  isAuthenticatedPresenceFrame,
+  type AuthenticatedPresenceFrame
 } from './presenceFrame';
 
 import {
@@ -100,6 +101,10 @@ export function createTavernPlayerRegistry(
     ownershipValidUntil = frame.credential.expiresAt
   ): RegistryOutcome {
     if (closed) return 'closed';
+
+    if (!isAuthenticatedPresenceFrame(frame)) {
+      return 'binding-mismatch';
+    }
 
     const now = currentTime();
 

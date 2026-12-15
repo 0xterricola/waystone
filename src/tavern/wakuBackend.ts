@@ -4,6 +4,7 @@ import type {
 
 import {
   MAX_TAVERN_PAYLOAD,
+  TavernCleanupError,
   type TavernTransportBackend,
   type SendOutcome
 } from './transport';
@@ -35,6 +36,8 @@ export function createWakuBackend(
 
       let node: LightNode | null = null;
       let active = false;
+      let startAttempted = false;
+      let started = false;
       let subscriptionAttempted = false;
       let monitoring = false;
       let closing: Promise<void> | null = null;
@@ -61,6 +64,14 @@ export function createWakuBackend(
           closing = (async () => {
             if (!node) return;
 
+            const uncertainStartup =
+              startAttempted && !started;
+
+            const unexpectedStoppedState =
+              started &&
+              typeof node.isStarted === 'function' &&
+              !node.isStarted();
+
             try {
               if (monitoring) {
                 node.events.removeEventListener(
@@ -76,6 +87,19 @@ export function createWakuBackend(
               }
             } finally {
               await node.stop();
+
+              if (
+                uncertainStartup ||
+                unexpectedStoppedState ||
+                (
+                  node.libp2p &&
+                  node.libp2p.status !== 'stopped'
+                )
+              ) {
+                throw new TavernCleanupError([
+                  new Error('Waku shutdown not confirmed')
+                ]);
+              }
             }
           })();
         }
@@ -100,7 +124,9 @@ export function createWakuBackend(
 
         signal.throwIfAborted();
 
+        startAttempted = true;
         await node.start();
+        started = true;
 
         signal.throwIfAborted();
 
@@ -217,14 +243,10 @@ export function createWakuBackend(
         try {
           await close();
         } catch (cleanupError) {
-          throw Object.assign(
-            new Error(
-              'Waku initialization and cleanup failed'
-            ),
-            {
-              errors: [error, cleanupError]
-            }
-          );
+          throw new TavernCleanupError([
+            error,
+            cleanupError
+          ]);
         }
 
         throw error;

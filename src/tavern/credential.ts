@@ -65,6 +65,15 @@ export interface VerifiedTavernCredential
   readonly [verifiedBrand]: true;
 }
 
+const verifiedCredentials =
+  new WeakSet<VerifiedTavernCredential>();
+
+export function isVerifiedTavernCredential(
+  value: VerifiedTavernCredential
+): boolean {
+  return verifiedCredentials.has(value);
+}
+
 const encoder = new TextEncoder();
 
 function hex(bytes: Uint8Array): string {
@@ -262,7 +271,7 @@ export async function verifyTavernCredential(
     throw new Error('Verified credential binding mismatch');
   }
 
-  return Object.freeze({
+  const verified = Object.freeze({
     network: credential.network,
     fid: credential.fid,
     publicKey: credential.publicKey,
@@ -272,6 +281,10 @@ export async function verifyTavernCredential(
     credentialDigest,
     [verifiedBrand]: true as const
   });
+
+  verifiedCredentials.add(verified);
+
+  return verified;
 }
 
 export async function verifyAuthenticatedPresence(
@@ -282,7 +295,7 @@ export async function verifyAuthenticatedPresence(
 ): Promise<PresenceStatement> {
   signal.throwIfAborted();
 
-  if (credential[verifiedBrand] !== true) {
+  if (!isVerifiedTavernCredential(credential)) {
     throw new Error('Unverified Tavern credential');
   }
 

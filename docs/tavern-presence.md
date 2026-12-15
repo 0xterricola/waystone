@@ -626,3 +626,28 @@ immediately; remote presence expires independently.
 
 Live wallet approval, Waku interoperability and physical
 controller acceptance remain outstanding.
+
+## Release hardening
+
+Verified credential and authenticated frame provenance
+requires exact object membership in module-private
+WeakSets. Copying a verified object does not transfer
+its verification status.
+
+Ownership verifier injection remains a trusted internal
+dependency, not an interface for untrusted network code.
+
+Initialization cleanup errors propagate to the transport
+owner. An uncertain partial SDK startup or shutdown
+prevents the UI from releasing its transport ownership
+gate. No subsequent Tavern connection may start until
+the application is reloaded.
+
+The SDK connection event indicates general connectivity,
+not continuous Filter subscription availability.
+
+LightPush automatic retry is disabled. A successful peer
+acknowledgement does not establish recipient delivery.
+
+Live public-network interoperability remains subject
+to production acceptance.

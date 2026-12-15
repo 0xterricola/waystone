@@ -34,6 +34,15 @@ export interface AuthenticatedPresenceFrame {
   readonly statement: PresenceStatement;
 }
 
+const authenticatedFrames =
+  new WeakSet<AuthenticatedPresenceFrame>();
+
+export function isAuthenticatedPresenceFrame(
+  value: AuthenticatedPresenceFrame
+): boolean {
+  return authenticatedFrames.has(value);
+}
+
 function parseCanonicalArray(
   bytes: Uint8Array,
   limit: number
@@ -209,8 +218,12 @@ export async function verifyTavernPresenceFrame(
 
   signal.throwIfAborted();
 
-  return Object.freeze({
+  const verified = Object.freeze({
     credential,
     statement: authenticated
   });
+
+  authenticatedFrames.add(verified);
+
+  return verified;
 }
