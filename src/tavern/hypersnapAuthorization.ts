@@ -41,6 +41,7 @@ interface AuthorizationRequest {
   readonly publicDisclosureAccepted: boolean;
   readonly isCurrent: () => boolean;
   readonly signal: AbortSignal;
+  readonly approvalSignal?: AbortSignal;
 }
 
 function selectedAddress(accounts: unknown): string {
@@ -83,6 +84,9 @@ export async function authorizeHypersnapTavern(
 
   const signal = AbortSignal.any([
     authorizationSignal,
+    ...(request.approvalSignal
+      ? [request.approvalSignal]
+      : []),
     AbortSignal.timeout(5 * 60_000)
   ]);
 

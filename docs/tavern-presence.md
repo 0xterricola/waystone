@@ -595,3 +595,34 @@ responses with real P-256 cryptography.
 
 No production UI or live Waku connectivity is enabled
 by this milestone.
+
+## Atlas integration
+
+The Tavern is a permanent Atlas destination after
+Cartridge Exchange. Existing cartridge indices remain
+unchanged.
+
+Entering the lobby does not start Waku or announce
+presence. Identity selection and explicit authorization
+are required.
+
+The lobby supports mouse, keyboard and controller
+navigation. Unfocused controller confirmation cannot
+implicitly authorize public presence.
+
+Hypersnap supports browser wallets and the existing
+restricted WalletConnect pairing infrastructure.
+
+WalletConnect account inspection reads the approved
+local namespace without requesting additional remote
+wallet permissions.
+
+Approval cancellation is separate from the successfully
+issued Tavern authorization lifetime.
+
+Returning through the Tavern controls attempts graceful
+departure. Opening the pause menu closes the visit
+immediately; remote presence expires independently.
+
+Live wallet approval, Waku interoperability and physical
+controller acceptance remain outstanding.

@@ -1,3 +1,4 @@
+import Tavern from './ui/Tavern';
 import {
   invalidateCastEngagement
 } from './protocol/castEngagement';
@@ -2202,7 +2203,9 @@ function App() {
   const [exchangeIndex, setExchangeIndex] = useState(0);
   const [catalog] = useState(getExchangeCatalog);
 
+  const [tavernOpen, setTavernOpen] = useState(false);
   const exchangeSelected = selection === library.length + 1;
+  const tavernSelected = selection === library.length + 2;
   const offeredCartridge = catalog[exchangeIndex];
 
   const installedCartridge = offeredCartridge
@@ -2228,6 +2231,11 @@ function App() {
   }
 
   function enterAtlasSelection() {
+    if (tavernSelected) {
+      setTavernOpen(true);
+      return;
+    }
+
     if (exchangeSelected) {
       openExchange();
       return;
@@ -2331,6 +2339,7 @@ function App() {
   }, []);
 
   function openPause() {
+    setTavernOpen(false);
     if (busy) return;
     setPlayerOpen(false);
     cancelSignIn();
@@ -2402,6 +2411,63 @@ function App() {
       setInventoryMode('menu');
       setPaused(false);
       if (i === 4) setStarted(false);
+    }
+  }
+
+  function tavernControls(): HTMLElement[] {
+    return Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '.tavern-screen button:not(:disabled), ' +
+        '.tavern-screen a[href]'
+      )
+    );
+  }
+
+  function handleTavernAction(action: GamepadAction) {
+    const controls = tavernControls();
+
+    if (action === 'back') {
+      document.querySelector<HTMLElement>(
+        '.tavern-screen [data-tavern-back]'
+      )?.click();
+      return;
+    }
+
+    if (action === 'select') {
+      const focused = controls.find(
+        control => control === document.activeElement
+      );
+
+      // No implicit authorization on fallback selection.
+      const fallback = controls.find(control =>
+        control.hasAttribute('data-tavern-back')
+      );
+
+      (focused ?? fallback)?.click();
+      return;
+    }
+
+    if (
+      action === 'next' ||
+      action === 'previous'
+    ) {
+      const current = controls.indexOf(
+        document.activeElement as HTMLElement
+      );
+
+      const direction = action === 'next' ? 1 : -1;
+
+      const next = current < 0
+        ? (direction > 0 ? 0 : controls.length - 1)
+        : Math.max(
+            0,
+            Math.min(
+              controls.length - 1,
+              current + direction
+            )
+          );
+
+      controls[next]?.focus();
     }
   }
 
@@ -2513,6 +2579,11 @@ function App() {
       return;
     }
 
+    if (tavernOpen) {
+      handleTavernAction(action);
+      return;
+    }
+
     if (active) {
       if (action === 'back') {
         controller.current?.('eject');
@@ -2596,7 +2667,7 @@ function App() {
     }
 
     if (action === 'next') {
-      setSelection(i => Math.min(library.length + 1, i + 1));
+      setSelection(i => Math.min(library.length + 2, i + 1));
     } else if (action === 'previous') {
       setSelection(i => Math.max(0, i - 1));
     } else if (action === 'select') {
@@ -2629,6 +2700,33 @@ function App() {
           target.isContentEditable
         )
       ) return;
+
+      if (tavernOpen && !paused) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          handleTavernAction('back');
+        } else if (event.key.toLowerCase() === 'm') {
+          event.preventDefault();
+          openPause();
+        } else if (event.key.startsWith('Arrow')) {
+          event.preventDefault();
+          handleTavernAction(
+            event.key === 'ArrowDown' ||
+            event.key === 'ArrowRight'
+              ? 'next' : 'previous'
+          );
+        } else if (event.key === 'Enter') {
+          const focusedControl =
+            target instanceof HTMLElement &&
+            tavernControls().includes(target);
+
+          if (!focusedControl) {
+            event.preventDefault();
+            handleTavernAction('select');
+          }
+        }
+        return;
+      }
 
       if (paused && playerOpen) {
         if (event.key === 'Escape') {
@@ -2819,7 +2917,7 @@ function App() {
 
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [
+  }, [tavernOpen,
     started, active, busy, inventory, inventoryMode,
     inventorySelection, removeSelection, selection, library, input,
     exchange, exchangeIndex, catalog,
@@ -2918,6 +3016,19 @@ function App() {
           onEject={() => setActive(null)}
           controller={controller}
           paused={paused}
+        />
+      ) : tavernOpen ? (
+        <Tavern
+          accounts={playerSessions.accounts}
+          onReturn={() => setTavernOpen(false)}
+          authorizeWalletConnect={async (request, onUri) => {
+            const { authorizeTavernWithWalletConnect } =
+              await import('./auth/walletConnect');
+
+            return authorizeTavernWithWalletConnect(
+              request, onUri
+            );
+          }}
         />
       ) : exchange ? (
         <CartridgeExchange
@@ -3110,7 +3221,7 @@ function App() {
 
           <div className="atlas-position">
             <span>THE ATLAS</span>
-            <span>{selection + 1} / {library.length + 2}</span>
+            <span>{selection + 1} / {library.length + 3}</span>
           </div>
 
           <div className="atlas-carousel">
@@ -3128,7 +3239,9 @@ function App() {
               onClick={enterAtlasSelection}
             >
               <CartridgeArt
-                identity={exchangeSelected
+                identity={tavernSelected
+                  ? 'waystone:tavern'
+                  : exchangeSelected
                   ? 'waystone:exchange'
                   : selection === 0
                   ? 'waystone:live'
@@ -3141,7 +3254,9 @@ function App() {
               />
 
               <strong>
-                {exchangeSelected
+                {tavernSelected
+                  ? 'The Tavern'
+                  : exchangeSelected
                   ? 'Cartridge Exchange'
                   : selection === 0
                   ? 'Live World'
@@ -3149,7 +3264,9 @@ function App() {
               </strong>
 
               <small>
-                {exchangeSelected
+                {tavernSelected
+                  ? 'Meet fellow travelers'
+                  : exchangeSelected
                   ? 'Discover community worlds'
                   : selection === 0
                   ? 'Explore the social web'
@@ -3179,30 +3296,36 @@ function App() {
               )}
 
               <span className="atlas-enter">
-                {exchangeSelected ? 'Browse cartridges' : 'Enter world'}
+                {tavernSelected
+                  ? 'Enter Tavern'
+                  : exchangeSelected
+                    ? 'Browse cartridges'
+                    : 'Enter world'}
               </span>
             </button>
 
             <button
               className="atlas-arrow"
               aria-label="Next cartridge"
-              disabled={selection >= library.length + 1}
+              disabled={selection >= library.length + 2}
               onClick={() =>
                 setSelection(i =>
-                  Math.min(library.length + 1, i + 1)
+                  Math.min(library.length + 2, i + 1)
                 )
               }
             >›</button>
           </div>
 
           <div className="atlas-dots">
-            {Array.from({ length: library.length + 2 }, (_, i) => (
+            {Array.from({ length: library.length + 3 }, (_, i) => (
               <button
                 key={i}
                 className={
                   'atlas-dot' + (selection === i ? ' selected' : '')
                 }
-                aria-label={i === library.length + 1
+                aria-label={i === library.length + 2
+                  ? 'Select Tavern'
+                  : i === library.length + 1
                   ? 'Select Cartridge Exchange'
                   : `Select cartridge ${i + 1}`}
                 aria-current={selection === i ? 'true' : undefined}
@@ -3232,7 +3355,9 @@ function App() {
                   : 'D-PAD Navigate · ✕ Select · ○ Back'
               : exchange
                 ? 'D-PAD Browse · ✕ Select · ○ Back'
-                : 'D-PAD Navigate · ✕ Enter · △ Inventory · ○ Back'}
+                : tavernOpen
+                  ? 'D-PAD Navigate · ✕ Select · ○ Return'
+                  : 'D-PAD Navigate · ✕ Enter · △ Inventory · ○ Back'}
         </div>
       )}
 
@@ -3244,7 +3369,9 @@ function App() {
               ? 'Arrow keys · Enter Select · Esc Back'
               : exchange
                 ? 'Arrow keys · Enter Select · Esc Back'
-                : 'Arrow keys · Enter World · I Inventory · Esc Back'}
+                : tavernOpen
+                  ? 'Arrow keys · Enter Select · Esc Return'
+                  : 'Arrow keys · Enter World · I Inventory · Esc Back'}
           {' · M Menu'}
         </div>
       )}

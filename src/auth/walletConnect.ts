@@ -241,6 +241,30 @@ async function withRestrictedWallet<T>(
           return [address];
         }
 
+        if (method === 'eth_accounts') {
+          const current = instance.session;
+          const approved = current?.namespaces.eip155;
+
+          if (
+            !current ||
+            current.topic !== session.topic ||
+            !approved ||
+            Object.keys(current.namespaces).length !== 1 ||
+            approved.methods.length !== 1 ||
+            approved.methods[0] !== permittedMethod ||
+            approved.events.length !== 0 ||
+            approved.chains?.some(
+              chain => chain !== 'eip155:1'
+            ) ||
+            approved.accounts[0]?.toLowerCase() !==
+              account.toLowerCase()
+          ) {
+            return [];
+          }
+
+          return [address];
+        }
+
         const addressIndex =
           permittedMethod === 'personal_sign' ? 1 : 0;
 
@@ -338,4 +362,77 @@ export async function approveReactionKeyWithWalletConnect(
         wallet, snapshot, approvalSignal
       )
   );
+}
+
+export async function authorizeTavernWithWalletConnect(
+  request: Parameters<
+    typeof import('../tavern/hypersnapAuthorization')
+      .authorizeHypersnapTavern
+  >[1],
+  onUri: (uri: string) => void
+) {
+  request.signal.throwIfAborted();
+
+  if (
+    request.publicDisclosureAccepted !== true ||
+    request.identity.network !== 'hypersnap' ||
+    request.sessionExpiresAt <= Date.now() ||
+    request.isCurrent() !== true
+  ) {
+    throw new Error('Invalid Tavern authorization context');
+  }
+
+  const { authorizeHypersnapTavern } =
+    await import('../tavern/hypersnapAuthorization');
+
+  request.signal.throwIfAborted();
+
+  if (
+    request.isCurrent() !== true ||
+    request.sessionExpiresAt <= Date.now()
+  ) {
+    throw new Error('Tavern authorization context changed');
+  }
+
+  let issued:
+    import('../tavern/authorization').TavernAuthorization
+    | undefined;
+
+  try {
+    const authorization = await withRestrictedWallet(
+      'personal_sign',
+      request.signal,
+      onUri,
+      async (wallet, approvalSignal) => {
+        const result = await authorizeHypersnapTavern(
+          wallet,
+          { ...request, approvalSignal }
+        );
+
+        issued = result;
+
+        if (approvalSignal.aborted) {
+          result.dispose();
+          approvalSignal.throwIfAborted();
+        }
+
+        return result;
+      }
+    );
+
+    request.signal.throwIfAborted();
+
+    if (
+      request.isCurrent() !== true ||
+      !authorization.isActive()
+    ) {
+      authorization.dispose();
+      throw new Error('Tavern authorization context changed');
+    }
+
+    return authorization;
+  } catch (error) {
+    issued?.dispose();
+    throw error;
+  }
 }

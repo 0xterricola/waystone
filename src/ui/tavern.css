@@ -122,3 +122,13 @@
 .tavern-error {
   color: var(--ws-error);
 }
+
+/* Scroll within the handheld rather than the page. */
+.tavern-screen {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}

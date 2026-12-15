@@ -363,3 +363,39 @@ test('Tavern authorization rejects expiration during approval',
     await assert.rejects(authorize(f));
   }
 );
+
+test('Tavern approval lifetime is separate from visit lifetime',
+  async () => {
+    const f = fixture();
+    const approval = new AbortController();
+
+    f.request.approvalSignal = approval.signal;
+
+    const authorization = await authorize(f);
+
+    approval.abort();
+
+    assert.equal(authorization.isActive(), true);
+
+    await authorization.signPresence('join');
+
+    f.controller.abort();
+
+    assert.equal(authorization.isActive(), false);
+  }
+);
+
+test('Tavern pairing cancellation rejects late wallet approval',
+  async () => {
+    const f = fixture();
+    const approval = new AbortController();
+
+    f.request.approvalSignal = approval.signal;
+
+    f.beforeSign(() => approval.abort());
+
+    await assert.rejects(authorize(f));
+
+    assert.equal(f.lookups(), 1);
+  }
+);
