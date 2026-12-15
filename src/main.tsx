@@ -77,6 +77,13 @@ import {
   followInteractionLabel
 } from './ui/followInteraction';
 import { useFollowInteraction } from './ui/useFollowInteraction';
+
+import {
+  capturePublishingInteraction,
+  isPublishingInteractionCurrent,
+  canPublishToInteractionTarget,
+  type PublishingInteraction
+} from './ui/publishingInteraction';
 import { useReplies } from './reader/useReplies';
 import {
   collectArrivals, reconcileUnread
@@ -581,6 +588,25 @@ function Reader({
 
   const interactionTarget = conversation ? reply : cast;
 
+  const interactionAuthority =
+    useRef<PublishingInteraction | null>(null);
+
+  const interactionAuthorized =
+    interactionOpen &&
+    !paused &&
+    !publishing.busy &&
+    isPublishingInteractionCurrent(
+      interactionAuthority.current,
+      publishing,
+      reactionTarget.current
+    );
+
+  const interactionTargetAuthorized =
+    interactionAuthorized &&
+    canPublishToInteractionTarget(
+      interactionAuthority.current
+    );
+
   const followTarget = interactionOpen
     ? followInteractionTarget(
         reactionTarget.current,
@@ -589,6 +615,7 @@ function Reader({
     : null;
 
   const followEnabled =
+    interactionTargetAuthorized &&
     interactionOpen &&
     !paused &&
     publishing.phase === 'active' &&
@@ -612,6 +639,7 @@ function Reader({
     !isRemovedCast(feed.removed, reactionTarget.current);
 
   const canDeleteTarget =
+    interactionTargetAuthorized &&
     publishing.phase === 'active' &&
     publishing.connected &&
     !!publishing.authorization &&
@@ -800,6 +828,25 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
+    if (selection >= 3 && selection <= 10) {
+      if (
+        !interactionOpen ||
+        paused ||
+        publishing.busy ||
+        !isPublishingInteractionCurrent(
+          interactionAuthority.current,
+          publishing,
+          reactionTarget.current
+        ) ||
+        (
+          selection !== 8 &&
+          !canPublishToInteractionTarget(
+            interactionAuthority.current
+          )
+        )
+      ) return;
+    }
+
     if (selection === 10) {
       const desired = desiredFollowState(followStatus);
 
@@ -894,13 +941,28 @@ function Reader({
         return;
       }
 
+      const authority = interactionAuthority.current;
+
+      if (!authority) return;
+
+      const boundTarget = Object.freeze({
+        ...selectedTarget,
+        network: target.network
+      });
+
       if (selection <= 4) {
         void publishing.setLike(
-          selectedTarget, selection === 3
+          boundTarget,
+          selection === 3,
+          authority.actor,
+          authority.authorization
         );
       } else {
         void publishing.setRecast(
-          selectedTarget, selection === 5
+          boundTarget,
+          selection === 5,
+          authority.actor,
+          authority.authorization
         );
       }
 
@@ -1017,7 +1079,16 @@ function Reader({
     if (action === 'explore') {
       if (!interactionTarget && cartridge !== 'live') return;
 
-      reactionTarget.current = interactionTarget ?? null;
+      reactionTarget.current = interactionTarget
+        ? Object.freeze({ ...interactionTarget })
+        : null;
+
+      interactionAuthority.current =
+        capturePublishingInteraction(
+          publishing,
+          reactionTarget.current
+        );
+
       setInteractionSelection(interactionTarget ? 0 : 8);
       setInteractionOpen(true);
       return;
@@ -1494,6 +1565,8 @@ function Reader({
               (i === 0 && !reactionTarget.current) ||
               (i === 1 && !conversationAvailable) ||
               (i >= 3 && (
+                !interactionAuthorized ||
+                (i !== 8 && !interactionTargetAuthorized) ||
                 paused ||
                 publishing.phase !== 'active' ||
                 !publishing.connected ||
@@ -1534,9 +1607,11 @@ function Reader({
           </small>
 
           <small>
-            {publishing.phase === 'active'
+            {interactionAuthorized
               ? `Acting as Hypersnap #${publishing.actor}`
-              : 'Enable publishing in Player Profile'}
+              : publishing.phase === 'active'
+                ? 'Reopen interaction to bind current authorization'
+                : 'Enable publishing in Player Profile'}
           </small>
 
           {publishing.busy === 'follow' && (

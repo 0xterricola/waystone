@@ -210,18 +210,31 @@ export function useReactionPublishing(
   }
 
   function setReaction(
-    target: ReactionTarget,
+    target: ReactionTarget & { readonly network: string },
     kind: 'like' | 'recast',
-    liked: boolean
+    liked: boolean,
+    expectedActor: string,
+    expectedAuthorization: object
   ): Promise<void> {
-    const snapshot = { ...target };
+    const network = target.network;
+
+    const snapshot = Object.freeze({
+      fid: target.fid,
+      hash: target.hash.toLowerCase()
+    });
 
     return run('reaction', async signal => {
       const active = registration.current;
 
-      if (!active?.canPublish()) {
+      if (
+        !active?.canPublish() ||
+        network !== 'hypersnap' ||
+        currentSession.current?.identity.network !== network ||
+        currentSession.current?.identity.fid !== expectedActor ||
+        authorizationRef.current !== expectedAuthorization
+      ) {
         throw new Error(
-          'Enable Hypersnap publishing in Player Profile'
+          'Reaction authorization or target network changed'
         );
       }
 
@@ -250,17 +263,27 @@ export function useReactionPublishing(
   }
 
   function setLike(
-    target: ReactionTarget,
-    liked: boolean
+    target: ReactionTarget & { readonly network: string },
+    liked: boolean,
+    expectedActor: string,
+    expectedAuthorization: object
   ): Promise<void> {
-    return setReaction(target, 'like', liked);
+    return setReaction(
+      target, 'like', liked,
+      expectedActor, expectedAuthorization
+    );
   }
 
   function setRecast(
-    target: ReactionTarget,
-    recast: boolean
+    target: ReactionTarget & { readonly network: string },
+    recast: boolean,
+    expectedActor: string,
+    expectedAuthorization: object
   ): Promise<void> {
-    return setReaction(target, 'recast', recast);
+    return setReaction(
+      target, 'recast', recast,
+      expectedActor, expectedAuthorization
+    );
   }
 
   async function setFollow(
@@ -412,6 +435,7 @@ export function useReactionPublishing(
   }
 
   return {
+    network: 'hypersnap' as const,
     phase,
     busy,
     message,
