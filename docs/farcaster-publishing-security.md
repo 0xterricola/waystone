@@ -63,27 +63,35 @@ authorization deadline.
 
 ## Submission transport requirements
 
-Prefer a directly browser-compatible native endpoint.
+Waystone is a static, backendless browser client.
 
-If a relay is required, it must:
+- Submit locally signed envelopes directly to native nodes.
+- Do not introduce application-operated submission relays.
+- Do not depend on proprietary publishing APIs.
+- Never export signing keys or wallet credentials.
+- Preserve bounded requests and explicit network selection.
+- Never automatically retry ambiguous submissions.
+- Require independent native node confirmation.
 
-- Accept bounded, locally signed protobuf envelopes.
-- Forward only to a fixed Farcaster submission destination.
-- Never accept caller-controlled upstream URLs.
-- Never hold private signing keys or wallet credentials.
-- Never modify or automatically retry signed envelopes.
-- Reject unsupported methods and content types.
-- Apply bounded request sizes, timeouts and abuse controls.
-- Avoid storing envelopes, signatures or user-linked diagnostics.
-- Return no stronger guarantee than upstream admission.
+## Native browser compatibility blocker
 
-CORS origin restrictions are not client authentication.
+At Snapchain reference ae1e837, the HTTP server provides
+Access-Control-Allow-Origin but does not handle OPTIONS
+preflight requests for protobuf submission.
 
-A relay can observe signed messages and client network metadata.
-A stateless design does not guarantee anonymity or prevent
-protocol-level replay.
+All three tested public Farcaster nodes returned HTTP 404
+for submission preflight requests.
 
-Independent native node confirmation remains mandatory.
+Hypersnap supports the corresponding preflight requests.
+
+The preferred resolution is upstream Snapchain CORS support
+or an operator-provided native browser-compatible endpoint.
+
+Farcaster publishing must remain disabled until direct
+browser submission is verified.
+
+CORS is not authentication and does not replace existing
+RPC authorization or protocol validation.
 
 ## Release gate
 
