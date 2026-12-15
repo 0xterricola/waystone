@@ -271,3 +271,42 @@ interoperability remains an acceptance requirement.
 
 Wallet approval and credential transmission are not
 enabled by this milestone.
+
+## Farcaster Tavern authorization
+
+Use a dedicated SIWF authorization, verified through
+the existing Farcaster SDK and Optimism RPC infrastructure.
+
+The Tavern nonce is SHA-256 of the canonical UTF-8
+JSON array:
+
+    [
+      credentialDomain, credentialVersion,
+      "farcaster", audience, contentTopic,
+      publicKey, joinId
+    ]
+
+This nonce domain is distinct from read-only login.
+
+Require the verified FID, audience, issuance timestamp
+and expiration timestamp to exactly match the credential.
+
+The SDK verifies the signed message and key-bound nonce.
+Preserve the existing Farcaster auth-address policy.
+
+No login proof, posting signer or publishing permission
+is used as a Tavern credential.
+
+Credential verification fails closed on signature failure,
+identity mismatch, invalid timestamps, expiration or
+cancellation.
+
+The tests exercise the SDK verification boundary with
+synthetic responses and real P-256 presence signatures.
+They do not establish live SIWF interoperability.
+
+Dedicated QR issuance, explicit public-proof disclosure
+consent and account freshness checks remain outstanding.
+
+No Farcaster authorization request or public message
+is submitted by this checkpoint.
