@@ -164,18 +164,27 @@ async function get<T>(
   }
 }
 
-/** Likes, recasts and replies for up to 25 casts at once (the Hypersnap node's cast lookup, which also
- *  knows Farcaster casts). Casts it doesn't know are left out. */
-export async function getCastCounts(hashes: string[], viewer?: number): Promise<Record<string, { likes: number; recasts: number; replies: number; liked?: boolean; recasted?: boolean }>> {
-  const d = await get<{ casts?: any[]; result?: { casts?: any[] } }>('hypersnap', `/v2/farcaster/casts?casts=${hashes.join(',')}${viewer ? `&viewer_fid=${viewer}` : ''}`);
-  const out: Record<string, { likes: number; recasts: number; replies: number; liked?: boolean; recasted?: boolean }> = {};
-  for (const c of d.casts ?? d.result?.casts ?? []) {
-    const h = typeof c?.hash === 'string' ? (c.hash.startsWith('0x') ? c.hash : `0x${c.hash}`).toLowerCase() : '';
-    if (!h) continue;
-    const n = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0);
-    out[h] = { likes: n(c.reactions?.likes_count), recasts: n(c.reactions?.recasts_count), replies: n(c.replies?.count), liked: c.viewer_context?.liked === true, recasted: c.viewer_context?.recasted === true };
+/**
+ * Hypersnap's node-reported aggregate counts.
+ * Missing casts and malformed data are handled by the
+ * engagement response parser, never converted to zero.
+ */
+export async function getCastCountPayload(
+  hash: string,
+  signal?: AbortSignal
+): Promise<unknown> {
+  if (!/^0x[0-9a-f]{40}$/i.test(hash)) {
+    throw new Error('Invalid engagement target hash');
   }
-  return out;
+
+  return limited(
+    () => get<unknown>(
+      'hypersnap',
+      `/v2/farcaster/casts?casts=${encodeURIComponent(hash.toLowerCase())}`,
+      signal
+    ),
+    signal
+  );
 }
 
 // Shared concurrency limit so a big Following column doesn't flood the node.

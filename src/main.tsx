@@ -1,3 +1,4 @@
+import { CastEngagement } from './ui/CastEngagement';
 import {
   createDeletionDraft,
   canConfirmDeletion,
@@ -176,6 +177,8 @@ function Post({ cast }: { cast: Cast }) {
         embeds={cast.embeds}
         network={cast.network}
       />
+
+      <CastEngagement cast={cast} />
     </article>
   );
 }

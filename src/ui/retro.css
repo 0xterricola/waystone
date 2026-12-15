@@ -1461,3 +1461,26 @@ html[data-theme="waystone.leonida"] .exchange .atlas-carousel {
   font-weight: bold;
   text-decoration: underline;
 }
+
+.cast-engagement {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ws-border);
+  color: var(--ws-text-muted);
+  font-size: 12px;
+}
+
+.cast-engagement-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 24px;
+  color: var(--ws-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cast-engagement-source {
+  display: block;
+  margin-top: 8px;
+  font-size: 10px;
+}
