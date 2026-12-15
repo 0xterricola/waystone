@@ -1,0 +1,192 @@
+import type {
+  LightNode
+} from '@waku/sdk';
+
+import {
+  MAX_TAVERN_PAYLOAD,
+  type TavernTransportBackend,
+  type SendOutcome
+} from './transport';
+
+export const TAVERN_CONTENT_TOPIC =
+  '/waystone/1/tavern/json';
+
+export const TAVERN_CLUSTER_ID = 1;
+export const TAVERN_SHARD_COUNT = 8;
+
+type WakuSdk = Pick<
+  typeof import('@waku/sdk'),
+  'createLightNode' | 'Protocols'
+>;
+
+type LoadSdk = () => Promise<WakuSdk>;
+
+export function createWakuBackend(
+  loadSdk: LoadSdk = () => import('@waku/sdk')
+): TavernTransportBackend {
+  return Object.freeze({
+    async open(signal, receive) {
+      signal.throwIfAborted();
+
+      const sdk = await loadSdk();
+
+      signal.throwIfAborted();
+
+      let node: LightNode | null = null;
+      let active = false;
+      let subscriptionAttempted = false;
+      let closing: Promise<void> | null = null;
+
+      function close(): Promise<void> {
+        active = false;
+
+        if (!closing) {
+          closing = (async () => {
+            if (!node) return;
+
+            try {
+              if (subscriptionAttempted) {
+                node.filter.unsubscribeAll();
+              }
+            } finally {
+              await node.stop();
+            }
+          })();
+        }
+
+        return closing;
+      }
+
+      try {
+        node = await sdk.createLightNode({
+          autoStart: false,
+          defaultBootstrap: true,
+          discovery: {
+            dns: true,
+            peerExchange: true,
+            peerCache: false
+          },
+          networkConfig: {
+            clusterId: TAVERN_CLUSTER_ID,
+            numShardsInCluster: TAVERN_SHARD_COUNT
+          }
+        });
+
+        signal.throwIfAborted();
+
+        await node.start();
+
+        signal.throwIfAborted();
+
+        await node.waitForPeers([
+          sdk.Protocols.LightPush,
+          sdk.Protocols.Filter
+        ], 15_000);
+
+        signal.throwIfAborted();
+
+        const encoder = node.createEncoder({
+          contentTopic: TAVERN_CONTENT_TOPIC,
+          ephemeral: true
+        });
+
+        const decoder = node.createDecoder({
+          contentTopic: TAVERN_CONTENT_TOPIC
+        });
+
+        if (
+          encoder.contentTopic !== TAVERN_CONTENT_TOPIC ||
+          decoder.contentTopic !== TAVERN_CONTENT_TOPIC ||
+          encoder.pubsubTopic !== decoder.pubsubTopic ||
+          encoder.ephemeral !== true
+        ) {
+          throw new Error('Invalid Tavern routing');
+        }
+
+        subscriptionAttempted = true;
+
+        const subscribed = await node.filter.subscribe(
+          decoder,
+          message => {
+            if (
+              !active ||
+              message.contentTopic !== TAVERN_CONTENT_TOPIC ||
+              message.pubsubTopic !== decoder.pubsubTopic ||
+              message.ephemeral !== true ||
+              !(message.payload instanceof Uint8Array) ||
+              message.payload.byteLength === 0 ||
+              message.payload.byteLength > MAX_TAVERN_PAYLOAD
+            ) return;
+
+            receive(new Uint8Array(message.payload));
+          }
+        );
+
+        signal.throwIfAborted();
+
+        if (subscribed !== true) {
+          throw new Error('Tavern subscription failed');
+        }
+
+        const connectedNode = node;
+
+        active = true;
+
+        return Object.freeze({
+          async send(
+            payload: Uint8Array,
+            sendSignal: AbortSignal
+          ): Promise<SendOutcome> {
+            sendSignal.throwIfAborted();
+
+            if (
+              !active ||
+              !connectedNode.isConnected() ||
+              !(payload instanceof Uint8Array) ||
+              payload.byteLength === 0 ||
+              payload.byteLength > MAX_TAVERN_PAYLOAD
+            ) {
+              throw new Error('Tavern backend unavailable');
+            }
+
+            const result = await connectedNode.lightPush.send(
+              encoder,
+              {
+                payload: new Uint8Array(payload)
+              },
+              {
+                autoRetry: false,
+                maxAttempts: 1
+              }
+            );
+
+            sendSignal.throwIfAborted();
+
+            return active &&
+              Array.isArray(result.successes) &&
+              result.successes.length > 0
+                ? 'accepted'
+                : 'unknown';
+          },
+
+          close
+        });
+      } catch (error) {
+        try {
+          await close();
+        } catch (cleanupError) {
+          throw Object.assign(
+            new Error(
+              'Waku initialization and cleanup failed'
+            ),
+            {
+              errors: [error, cleanupError]
+            }
+          );
+        }
+
+        throw error;
+      }
+    }
+  } satisfies TavernTransportBackend);
+}

@@ -86,3 +86,33 @@ partially initialized resources if opening fails.
 Cleanup completion depends on the backend settling.
 
 The Waku-specific backend is implemented separately.
+
+## Native Waku adapter
+
+- Content topic: /waystone/1/tavern/json
+- Cluster 1, automatic sharding across eight shards.
+- Explicit lazy SDK initialization.
+- Default Waku bootstrap, DNS and peer exchange.
+- Persistent peer-cache discovery disabled.
+- Require LightPush and Filter peer availability.
+- Require successful Filter subscription.
+- Ephemeral outgoing encoding.
+- Reject foreign topics and non-ephemeral messages.
+- SDK automatic submission retries disabled.
+- No Store history retrieval.
+
+LightPush acknowledgement does not establish recipient
+delivery. Cancellation cannot retract submitted messages.
+
+The SDK does not expose AbortSignal parameters for all
+operations. Cleanup may depend on pending SDK operations
+settling.
+
+Connected represents successful initial setup, not
+continuous network health.
+
+Cluster and shard configuration require public-network
+interoperability validation.
+
+Adapter tests exercise synthetic SDK dependencies.
+Browser bundling does not establish runtime connectivity.
