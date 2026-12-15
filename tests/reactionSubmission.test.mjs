@@ -18,7 +18,10 @@ const { outputText } = ts.transpileModule(source, {
   }
 });
 
-const { createReactionSubmission } = await import(
+const {
+  createReactionSubmission,
+  createFarcasterSubmission
+} = await import(
   'data:text/javascript;base64,' +
   Buffer.from(outputText).toString('base64')
 );
@@ -198,3 +201,189 @@ test('submission response bodies are discarded', async () => {
 
   assert.equal(cancelled, true);
 });
+
+
+const FARCASTER_URL =
+  'https://snap.farcaster.xyz:3381/v1/submitMessage';
+
+test('Farcaster requires explicit transport injection', () => {
+  assert.throws(
+    () => createFarcasterSubmission(),
+    /Submission transport required/
+  );
+});
+
+test('Farcaster submits directly to its fixed native node',
+  async () => {
+    const calls = [];
+
+    const api = createFarcasterSubmission(
+      async (url, init) => {
+        calls.push({ url, init });
+        return new Response('{}', { status: 200 });
+      }
+    );
+
+    assert.deepEqual(
+      await api.submit(bytes, signal()),
+      { status: 'accepted', httpStatus: 200 }
+    );
+
+    assert.equal(calls.length, 1);
+
+    const { url, init } = calls[0];
+
+    assert.equal(url, FARCASTER_URL);
+    assert.equal(init.method, 'POST');
+    assert.deepEqual(init.headers, {
+      'Content-Type': 'application/octet-stream'
+    });
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.referrerPolicy, 'no-referrer');
+    assert.deepEqual(init.body, bytes);
+    assert.notEqual(init.body, bytes);
+    assert.ok(init.signal instanceof AbortSignal);
+    assert.ok(Object.isFrozen(api));
+  }
+);
+
+test('independent network transports never share destinations',
+  async () => {
+    const calls = [];
+
+    const transport = async url => {
+      calls.push(url);
+      return new Response('{}');
+    };
+
+    const hypersnap = createReactionSubmission(transport);
+    const farcaster = createFarcasterSubmission(transport);
+
+    await hypersnap.submit(bytes, signal());
+    await farcaster.submit(bytes, signal());
+    await hypersnap.submit(bytes, signal());
+
+    assert.deepEqual(calls, [
+      'https://haatz.quilibrium.com/v1/submitMessage',
+      FARCASTER_URL,
+      'https://haatz.quilibrium.com/v1/submitMessage'
+    ]);
+  }
+);
+
+test('Farcaster non-success responses remain uncertain',
+  async () => {
+    for (const status of [
+      400, 401, 403, 404, 408, 409,
+      413, 415, 422, 429, 500, 502, 503, 504
+    ]) {
+      const calls = [];
+
+      const api = createFarcasterSubmission(async url => {
+        calls.push(url);
+        return new Response('{}', { status });
+      });
+
+      assert.deepEqual(
+        await api.submit(bytes, signal()),
+        { status: 'unknown', httpStatus: status }
+      );
+
+      assert.deepEqual(calls, [FARCASTER_URL]);
+    }
+  }
+);
+
+test('Farcaster CORS failure never retries or falls back',
+  async () => {
+    const calls = [];
+
+    const api = createFarcasterSubmission(async url => {
+      calls.push(url);
+      throw new TypeError('Synthetic browser CORS failure');
+    });
+
+    assert.deepEqual(
+      await api.submit(bytes, signal()),
+      { status: 'unknown' }
+    );
+
+    assert.deepEqual(calls, [FARCASTER_URL]);
+  }
+);
+
+test('Farcaster preserves immutable submission bytes',
+  async () => {
+    const original = Uint8Array.of(1, 2, 3);
+    let body;
+
+    const api = createFarcasterSubmission(
+      async (_, init) => {
+        body = init.body;
+        return new Response('{}');
+      }
+    );
+
+    const pending = api.submit(original, signal());
+
+    original.fill(0);
+
+    await pending;
+
+    assert.deepEqual(body, Uint8Array.of(1, 2, 3));
+  }
+);
+
+test('Farcaster rejects invalid and pre-aborted requests',
+  async () => {
+    let calls = 0;
+
+    const api = createFarcasterSubmission(async () => {
+      calls++;
+      return new Response('{}');
+    });
+
+    for (const input of [
+      null, 'invalid',
+      new Uint8Array(),
+      new Uint8Array(16385)
+    ]) {
+      await assert.rejects(
+        api.submit(input, signal()),
+        /envelope length/
+      );
+    }
+
+    const controller = new AbortController();
+    controller.abort();
+
+    await assert.rejects(
+      api.submit(bytes, controller.signal)
+    );
+
+    assert.equal(calls, 0);
+  }
+);
+
+test('Farcaster cancellation after dispatch remains uncertain',
+  async () => {
+    const controller = new AbortController();
+    const calls = [];
+
+    const api = createFarcasterSubmission(async url => {
+      calls.push(url);
+      controller.abort();
+
+      return new Response('{}');
+    });
+
+    assert.deepEqual(
+      await api.submit(bytes, controller.signal),
+      { status: 'unknown' }
+    );
+
+    assert.deepEqual(calls, [FARCASTER_URL]);
+  }
+);

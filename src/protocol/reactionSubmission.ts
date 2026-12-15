@@ -1,5 +1,9 @@
-const SUBMISSION_URL =
-  'https://haatz.quilibrium.com/v1/submitMessage';
+const SUBMISSION_URLS = Object.freeze({
+  hypersnap: 'https://haatz.quilibrium.com/v1/submitMessage',
+  farcaster: 'https://snap.farcaster.xyz:3381/v1/submitMessage'
+} as const);
+
+type SubmissionNetwork = keyof typeof SUBMISSION_URLS;
 
 const MAX_ENVELOPE_BYTES = 16384;
 const SUBMISSION_TIMEOUT = 20000;
@@ -9,9 +13,16 @@ export type SubmissionResult =
   | { readonly status: 'rejected'; readonly httpStatus: number }
   | { readonly status: 'unknown'; readonly httpStatus?: number };
 
-export function createReactionSubmission(
-  transport: typeof fetch = fetch
+function createNetworkSubmission(
+  network: SubmissionNetwork,
+  transport: typeof fetch
 ) {
+  const destination = SUBMISSION_URLS[network];
+
+  if (typeof transport !== 'function') {
+    throw new Error('Submission transport required');
+  }
+
   async function submit(
     bytes: Uint8Array,
     signal: AbortSignal
@@ -34,7 +45,7 @@ export function createReactionSubmission(
     requestSignal.throwIfAborted();
 
     try {
-      const response = await transport(SUBMISSION_URL, {
+      const response = await transport(destination, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/octet-stream'
@@ -60,8 +71,12 @@ export function createReactionSubmission(
         };
       }
 
-      if ([400, 401, 403, 404, 413, 415, 422]
-          .includes(response.status)) {
+      // Preserve the established Hypersnap rejection contract.
+      // Native Farcaster errors remain uncertain until its
+      // admission semantics have been independently validated.
+      if (network === 'hypersnap' &&
+          [400, 401, 403, 404, 413, 415, 422]
+            .includes(response.status)) {
         return {
           status: 'rejected',
           httpStatus: response.status
@@ -80,4 +95,20 @@ export function createReactionSubmission(
   }
 
   return Object.freeze({ submit });
+}
+
+
+export function createReactionSubmission(
+  transport: typeof fetch = fetch
+) {
+  return createNetworkSubmission('hypersnap', transport);
+}
+
+// Explicit transport injection during offline development.
+// Do not connect this factory to live publishing until native
+// browser compatibility and security acceptance are established.
+export function createFarcasterSubmission(
+  transport: typeof fetch
+) {
+  return createNetworkSubmission('farcaster', transport);
 }
