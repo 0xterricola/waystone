@@ -69,6 +69,22 @@ export interface RegistrationDependencies {
     ReturnType<typeof createReactionReconciliation>;
 }
 
+interface RegistrationSession {
+  readonly identity: {
+    readonly fid: string;
+    readonly network: 'hypersnap' | 'farcaster';
+  };
+}
+
+export interface RegistrationSessionPolicy<
+  Session extends RegistrationSession
+> {
+  readonly network: 'hypersnap' | 'farcaster';
+  readonly validate: (session: Session, now: number) => void;
+  readonly custody: (session: Session) => string;
+  readonly expiresAt: (session: Session) => number;
+}
+
 export function createReactionRegistration(
   currentSession: () => HypersnapSession | undefined,
   overrides: Partial<RegistrationDependencies> = {}
@@ -85,9 +101,55 @@ export function createReactionRegistration(
     ...overrides
   };
 
+  return createBoundReactionRegistration(
+    currentSession,
+    {
+      network: 'hypersnap',
+      validate(session, now) {
+        if (
+          session.identity.network !== 'hypersnap' ||
+          session.proof.network !== 'hypersnap' ||
+          session.identity.fid !== session.proof.fid ||
+          !Number.isSafeInteger(session.expiresAt) ||
+          !Number.isSafeInteger(session.proof.expiresAt) ||
+          session.expiresAt <= now ||
+          session.proof.expiresAt <= now
+        ) {
+          throw new Error('Hypersnap identity changed or expired');
+        }
+      },
+      custody: session => session.proof.address.toLowerCase(),
+      expiresAt: session => Math.min(
+        session.expiresAt,
+        session.proof.expiresAt
+      )
+    },
+    deps
+  );
+}
+
+export function createBoundReactionRegistration<
+  Session extends RegistrationSession
+>(
+  currentSession: () => Session | undefined,
+  policy: RegistrationSessionPolicy<Session>,
+  dependencies: RegistrationDependencies
+) {
+  const deps = Object.freeze({ ...dependencies });
+  const sessionPolicy = Object.freeze({ ...policy });
+  const network = sessionPolicy.network;
+
+  if (network !== 'hypersnap' && network !== 'farcaster') {
+    throw new Error('Unsupported publishing network');
+  }
+
+  const label = network === 'hypersnap'
+    ? 'Hypersnap'
+    : 'Farcaster';
+
   let state = initialReactionLifecycle();
   let key: PostingKey | null = null;
-  let boundSession: HypersnapSession | undefined;
+  let boundSession: Session | undefined;
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   let expirationTimer: ReturnType<typeof setTimeout> | undefined;
   let recoveryDeadline = 0;
@@ -125,7 +187,7 @@ export function createReactionRegistration(
   }
 
   function checkSession(
-    expected: HypersnapSession,
+    expected: Session,
     signal: AbortSignal
   ): number {
     signal.throwIfAborted();
@@ -133,16 +195,20 @@ export function createReactionRegistration(
     const current = clock();
 
     if (
+      !expected ||
       currentSession() !== expected ||
-      expected.identity.network !== 'hypersnap' ||
-      expected.proof.network !== 'hypersnap' ||
-      expected.identity.fid !== expected.proof.fid ||
-      !Number.isSafeInteger(expected.expiresAt) ||
-      !Number.isSafeInteger(expected.proof.expiresAt) ||
-      expected.expiresAt <= current ||
-      expected.proof.expiresAt <= current
+      expected.identity.network !== network
     ) {
-      throw new Error('Hypersnap identity changed or expired');
+      throw new Error(`${label} identity changed or expired`);
+    }
+
+    sessionPolicy.validate(expected, current);
+
+    const expiresAt = sessionPolicy.expiresAt(expected);
+
+    if (!Number.isSafeInteger(expiresAt) ||
+        expiresAt <= current) {
+      throw new Error(`${label} identity changed or expired`);
     }
 
     return current;
@@ -195,20 +261,26 @@ export function createReactionRegistration(
     const candidate = currentSession();
 
     if (!candidate) {
-      throw new Error('Hypersnap identity required');
+      throw new Error(`${label} identity required`);
     }
 
-    const session: HypersnapSession = candidate;
+    const session: Session = candidate;
 
     const startedAt = checkSession(session, signal);
     const fid = session.identity.fid;
-    const custody = session.proof.address.toLowerCase();
+    const custody = sessionPolicy.custody(session).toLowerCase();
 
     const absoluteDeadline = Math.min(
       startedAt + LOCAL_LIFETIME,
-      session.expiresAt,
-      session.proof.expiresAt
+      sessionPolicy.expiresAt(session)
     );
+
+    if (
+      !Number.isSafeInteger(absoluteDeadline) ||
+      absoluteDeadline <= startedAt
+    ) {
+      throw new Error('Invalid authorization lifetime');
+    }
 
     advance({ type: 'begin' });
 
@@ -236,7 +308,7 @@ export function createReactionRegistration(
 
       if (
         session.identity.fid !== fid ||
-        session.proof.address.toLowerCase() !== custody ||
+        sessionPolicy.custody(session).toLowerCase() !== custody ||
         current >= absoluteDeadline
       ) {
         throw new Error('Authorization identity or lifetime changed');
@@ -968,7 +1040,7 @@ export function createReactionRegistration(
     }
 
     const generation = state.generation;
-    const custody = session.proof.address.toLowerCase();
+    const custody = sessionPolicy.custody(session).toLowerCase();
 
     const cancellation = new AbortController();
 
@@ -987,7 +1059,7 @@ export function createReactionRegistration(
         !canPublish() ||
         currentSession() !== session ||
         session!.identity.fid !== fid ||
-        session!.proof.address.toLowerCase() !== custody
+        sessionPolicy.custody(session!).toLowerCase() !== custody
       ) {
         throw new Error(
           'Publishing authorization changed or expired'

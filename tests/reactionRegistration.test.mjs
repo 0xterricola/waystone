@@ -71,7 +71,10 @@ const unexpected = name => dataUrl(
   }`
 );
 
-const { createReactionRegistration } = await import(
+const {
+  createReactionRegistration,
+  createBoundReactionRegistration
+} = await import(
   compile('../src/auth/reactionRegistration.ts', {
     './reactionAuthorization': auth,
     './reactionLifecycle': lifecycle,
@@ -2342,3 +2345,182 @@ test('follow cancellation after dispatch blocks publishing', async () => {
     'uncertain'
   );
 });
+
+
+function boundFixture() {
+  let session = {
+    identity: { fid: '21024', network: 'farcaster' },
+    expiresAt: NOW + 3600_000
+  };
+
+  let custody = owner.address;
+  let reads = 0;
+  let keys = 0;
+
+  const policy = {
+    network: 'farcaster',
+    validate(candidate, now) {
+      if (candidate.expiresAt <= now) {
+        throw new Error('Expired session');
+      }
+    },
+    custody: () => custody,
+    expiresAt: candidate => candidate.expiresAt
+  };
+
+  const dependencies = {
+    now: () => NOW,
+    custody: {
+      async verify() {
+        reads++;
+        throw new Error('Intentional pre-signing stop');
+      }
+    },
+    async createKey() {
+      keys++;
+      throw new Error('Unexpected key creation');
+    }
+  };
+
+  const current = () => session;
+
+  const lifecycle = createBoundReactionRegistration(
+    current, policy, dependencies
+  );
+
+  return {
+    lifecycle, current, policy, dependencies,
+    get reads() { return reads; },
+    get keys() { return keys; },
+    replaceSession(value) { session = value; },
+    replaceCustody(value) { custody = value; }
+  };
+}
+
+const registerBound = lifecycle =>
+  lifecycle.register(
+    new AbortController().signal,
+    () => {}
+  );
+
+test('bound engines maintain independent generations', async () => {
+  const a = boundFixture();
+  const b = boundFixture();
+
+  await assert.rejects(
+    registerBound(a.lifecycle),
+    /Intentional pre-signing stop/
+  );
+
+  assert.equal(a.lifecycle.getState().phase, 'closed');
+  assert.equal(a.lifecycle.getState().generation, 1);
+  assert.equal(b.lifecycle.getState().phase, 'disabled');
+  assert.equal(b.lifecycle.getState().generation, 0);
+  assert.equal(a.reads, 1);
+  assert.equal(b.reads, 0);
+  assert.equal(a.keys, 0);
+  assert.equal(b.keys, 0);
+});
+
+test('foreign network rejected independently of policy', async () => {
+  const f = boundFixture();
+
+  f.replaceSession({
+    ...f.current(),
+    identity: { fid: '21024', network: 'hypersnap' }
+  });
+
+  await assert.rejects(
+    registerBound(f.lifecycle),
+    /Farcaster identity changed or expired/
+  );
+
+  assert.equal(f.reads, 0);
+  assert.equal(f.keys, 0);
+  assert.equal(f.lifecycle.getState().phase, 'disabled');
+});
+
+test('expired bound session cannot register', async () => {
+  const f = boundFixture();
+
+  f.replaceSession({
+    ...f.current(),
+    expiresAt: NOW
+  });
+
+  await assert.rejects(registerBound(f.lifecycle));
+  assert.equal(f.reads, 0);
+  assert.equal(f.keys, 0);
+});
+
+test('bound engine snapshots policy and dependencies', async () => {
+  const f = boundFixture();
+
+  f.policy.network = 'hypersnap';
+  f.policy.validate = () => {
+    throw new Error('Replacement policy');
+  };
+
+  f.dependencies.custody = {
+    async verify() {
+      throw new Error('Replacement transport');
+    }
+  };
+
+  await assert.rejects(
+    registerBound(f.lifecycle),
+    /Intentional pre-signing stop/
+  );
+
+  assert.equal(f.reads, 1);
+});
+
+test('session substitution during custody lookup stops registration',
+  async () => {
+    const f = boundFixture();
+
+    const lifecycle = createBoundReactionRegistration(
+      f.current, f.policy, {
+        ...f.dependencies,
+        custody: {
+          async verify() {
+            f.replaceSession({ ...f.current() });
+          }
+        }
+      }
+    );
+
+    await assert.rejects(
+      registerBound(lifecycle),
+      /Farcaster identity changed or expired/
+    );
+
+    assert.equal(f.keys, 0);
+    assert.equal(lifecycle.getState().phase, 'closed');
+  }
+);
+
+test('custody substitution during lookup stops registration',
+  async () => {
+    const f = boundFixture();
+
+    const lifecycle = createBoundReactionRegistration(
+      f.current, f.policy, {
+        ...f.dependencies,
+        custody: {
+          async verify() {
+            f.replaceCustody('0x' + 'ab'.repeat(20));
+          }
+        }
+      }
+    );
+
+    await assert.rejects(
+      registerBound(lifecycle),
+      /Authorization identity or lifetime changed/
+    );
+
+    assert.equal(f.keys, 0);
+    assert.equal(lifecycle.getState().phase, 'closed');
+  }
+);
