@@ -384,3 +384,49 @@ broadcast presence.
 
 The regression fixtures exercise synthetic SDK
 responses. Live SIWF interoperability remains unverified.
+
+## Shared authorization lifecycle
+
+Both credential issuers return the same authorization
+interface. The presence engine receives no private key.
+
+Authorization exposes:
+
+- Verified credential metadata.
+- Defensive copies of public credential bytes.
+- Signed presence statement generation.
+- Active-state inspection.
+- Idempotent disposal.
+
+The authorization owns sequence allocation.
+Join starts at zero, followed by heartbeats or leave.
+
+Only one signature operation may be active at a time.
+Every generated statement is independently checked
+against the verified credential before being returned.
+
+Statement expiration cannot exceed credential expiration.
+
+Signing a leave statement disposes the authorization.
+Callers must snapshot any required credential bytes
+before requesting the terminal leave signature.
+
+Cancellation and expiration invalidate pending
+signatures and release the owned key reference.
+
+Disposal overwrites the owned credential byte buffer.
+JavaScript cannot guarantee cryptographic memory
+zeroization or immediate garbage collection.
+
+The QR attempt deadline is separate from the lifetime
+of a successfully issued credential.
+
+The external authorization-context guard must be
+invalidated by the future UI on identity replacement,
+session expiration or explicit departure.
+
+Browser timeout delivery may be delayed while suspended.
+Wall-clock expiration is independently enforced before
+and after signing.
+
+No Waku connectivity or presence transmission occurs.

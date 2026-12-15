@@ -20,8 +20,7 @@ import {
 import {
   encodeTavernCredential,
   verifyTavernCredential,
-  MAX_CREDENTIAL_AGE,
-  type VerifiedTavernCredential
+  MAX_CREDENTIAL_AGE
 } from './credential';
 
 type ResolveCustody = (
@@ -29,11 +28,12 @@ type ResolveCustody = (
   signal: AbortSignal
 ) => Promise<{ fid: string }>;
 
-export interface TavernAuthorization {
-  readonly credential: VerifiedTavernCredential;
-  readonly privateKey: CryptoKey;
-  copyCredentialBytes(): Uint8Array;
-}
+import {
+  createTavernAuthorization,
+  type TavernAuthorization
+} from './authorization';
+
+export type { TavernAuthorization } from './authorization';
 
 interface AuthorizationRequest {
   readonly identity: PlayerIdentity;
@@ -69,6 +69,7 @@ export async function authorizeHypersnapTavern(
 
   const sessionExpiresAt = request.sessionExpiresAt;
   const isCurrent = request.isCurrent;
+  const authorizationSignal = request.signal;
 
   if (request.publicDisclosureAccepted !== true) {
     throw new Error('Public disclosure consent required');
@@ -81,7 +82,7 @@ export async function authorizeHypersnapTavern(
   }
 
   const signal = AbortSignal.any([
-    request.signal,
+    authorizationSignal,
     AbortSignal.timeout(5 * 60_000)
   ]);
 
@@ -204,12 +205,14 @@ export async function authorizeHypersnapTavern(
     throw new Error('Tavern credential expired');
   }
 
-  return Object.freeze({
-    credential: verified,
-    privateKey: key.privateKey,
-
-    copyCredentialBytes() {
-      return new Uint8Array(bytes);
+  return createTavernAuthorization(
+    verified,
+    key.privateKey,
+    bytes,
+    {
+      signal: authorizationSignal,
+      isCurrent,
+      clock
     }
-  });
+  );
 }

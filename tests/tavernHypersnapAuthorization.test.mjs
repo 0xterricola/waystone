@@ -159,7 +159,7 @@ test('Tavern authorization creates verified fresh session keys',
     const second = await authorize(f);
 
     assert.equal(first.credential.fid, '21024');
-    assert.equal(first.privateKey.extractable, false);
+    assert.equal('privateKey' in first, false);
 
     assert.notEqual(
       first.credential.publicKey,
@@ -200,17 +200,7 @@ test('Tavern authorization creates verified fresh session keys',
 
     const c = first.credential;
 
-    const payload = await signPresenceStatement({
-      network: c.network,
-      fid: c.fid,
-      publicKey: c.publicKey,
-      joinId: c.joinId,
-      credentialDigest: c.credentialDigest,
-      sequence: 0,
-      issuedAt: now,
-      expiresAt: now + 60_000,
-      kind: 'join'
-    }, first.privateKey, now);
+    const payload = await first.signPresence('join');
 
     const verified = await verifyAuthenticatedPresence(
       payload,

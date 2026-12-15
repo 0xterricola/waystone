@@ -216,7 +216,7 @@ test('Farcaster Tavern issues fresh verified credentials',
     );
 
     assert.equal(
-      authorization.privateKey.extractable,
+      'privateKey' in authorization,
       false
     );
 
@@ -253,6 +253,14 @@ test('Farcaster Tavern issues fresh verified credentials',
 
     first.close();
     second.close();
+
+    assert.equal(authorization.isActive(), true);
+    assert.equal(replacement.isActive(), true);
+
+    await authorization.signPresence('join');
+
+    authorization.dispose();
+    replacement.dispose();
   }
 );
 

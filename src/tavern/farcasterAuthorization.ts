@@ -21,9 +21,10 @@ import {
   MAX_CREDENTIAL_AGE
 } from './credential';
 
-import type {
-  TavernAuthorization
-} from './hypersnapAuthorization';
+import {
+  createTavernAuthorization,
+  type TavernAuthorization
+} from './authorization';
 
 import { TAVERN_AUDIENCE } from './protocol';
 
@@ -64,6 +65,7 @@ export async function beginFarcasterTavernAuthorization(
 
   const sessionExpiresAt = request.sessionExpiresAt;
   const isCurrent = request.isCurrent;
+  const authorizationSignal = request.signal;
 
   if (request.publicDisclosureAccepted !== true) {
     throw new Error('Public disclosure consent required');
@@ -79,7 +81,7 @@ export async function beginFarcasterTavernAuthorization(
 
   const signal = AbortSignal.any([
     controller.signal,
-    request.signal,
+    authorizationSignal,
     AbortSignal.timeout(5 * 60_000)
   ]);
 
@@ -117,7 +119,9 @@ export async function beginFarcasterTavernAuthorization(
 
   requireCurrent();
 
-  const key = await createSessionKey();
+  let key: Awaited<ReturnType<
+    typeof createSessionKey
+  >> | null = await createSessionKey();
 
   const nonce = await createFarcasterTavernNonce(
     key.publicKey,
@@ -164,12 +168,19 @@ export async function beginFarcasterTavernAuthorization(
 
   function close(): void {
     finished = true;
+    key = null;
     controller.abort();
   }
 
   async function poll():
     Promise<TavernAuthorization | null> {
     if (finished || polling) {
+      throw new Error('Tavern authorization unavailable');
+    }
+
+    const signingKey = key;
+
+    if (!signingKey) {
       throw new Error('Tavern authorization unavailable');
     }
 
@@ -230,8 +241,8 @@ export async function beginFarcasterTavernAuthorization(
       const bytes = encodeTavernCredential({
         network: 'farcaster',
         fid: identity.fid,
-        publicKey: key.publicKey,
-        joinId: key.challenge,
+        publicKey: signingKey.publicKey,
+        joinId: signingKey.challenge,
         issuedAt,
         expiresAt,
         proof: status.data.message,
@@ -250,16 +261,21 @@ export async function beginFarcasterTavernAuthorization(
 
       requireCurrent();
 
-      finished = true;
-
-      return Object.freeze({
+      const authorization = createTavernAuthorization(
         credential,
-        privateKey: key.privateKey,
-
-        copyCredentialBytes() {
-          return new Uint8Array(bytes);
+        signingKey.privateKey,
+        bytes,
+        {
+          signal: authorizationSignal,
+          isCurrent,
+          clock
         }
-      });
+      );
+
+      // The QR attempt no longer owns the signing key.
+      close();
+
+      return authorization;
     } catch (error) {
       close();
       throw error;
