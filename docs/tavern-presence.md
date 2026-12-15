@@ -348,3 +348,39 @@ A dedicated disposal and signing lifecycle follows.
 
 Tests use synthetic wallets and registry responses
 with real EIP-191 and P-256 signatures.
+
+## Farcaster credential issuance
+
+A dedicated SIWF channel requires explicit public
+disclosure consent and a selected Farcaster identity.
+
+Generate a fresh non-exportable P-256 session key
+and a Tavern-specific key-bound nonce.
+
+- Trusted Farcaster QR destination validation.
+- Five-minute authorization deadline.
+- Credential expiration bounded by selected session.
+- Signed timestamps parsed and independently verified.
+- Exact verified FID must match selected identity.
+- One status request in flight.
+- Single successful completion per attempt.
+- Cancellation and dismissal invalidate late results.
+
+The signed issuance timestamp may be rounded down to
+the second in which the channel was requested.
+
+Parsing SIWE fields is not authentication. The native
+SDK independently verifies the signed authorization.
+
+The UI must present public-proof disclosure before
+requesting QR approval. Normal login consent is
+insufficient for Tavern authorization.
+
+No existing login proof is transmitted or reused.
+
+Authorization does not initiate Waku connectivity,
+submit transactions, publish social messages or
+broadcast presence.
+
+The regression fixtures exercise synthetic SDK
+responses. Live SIWF interoperability remains unverified.
