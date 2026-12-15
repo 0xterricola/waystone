@@ -526,3 +526,33 @@ Bounded verification concurrency, credential freshness
 and cache management belong to the receiver pipeline.
 
 No public network connectivity or broadcasts occur.
+
+## Receiver pipeline
+
+Authenticate wire frames before applying registry state.
+Dispatch ownership verification by explicit network.
+
+Default limits:
+
+- Four concurrent frame verifications; no queue.
+- 512 cached credential digests.
+- 60-second positive ownership cache.
+- 24 new ownership lookups per ten-second window.
+- Ten-second cooperative verification deadline.
+
+Cache only successful exact ownership bindings.
+Credential expiration bounds cache freshness.
+Cache eviction never removes registry replay state.
+
+Outstanding SDK operations occupy their concurrency slot
+until they settle, even if cancellation is ignored.
+Closing invalidates late results and clears local state.
+
+Previously accepted presence remains subject to its
+signed expiration. Ownership freshness is checked when
+accepting frames, not continuously between frames.
+
+These are local resource bounds, not network-wide
+spam or Sybil resistance guarantees.
+
+No public connectivity or broadcasting enabled.
