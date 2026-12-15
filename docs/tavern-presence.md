@@ -556,3 +556,42 @@ These are local resource bounds, not network-wide
 spam or Sybil resistance guarantees.
 
 No public connectivity or broadcasting enabled.
+
+## Multiplayer presence engine
+
+Explicitly starting an authorized visit connects the
+transport and transmits a signed join frame.
+
+Heartbeats are scheduled every 20 seconds, with a
+one-second pulse for expiration and connection checks.
+
+Outbound signing and transmission are serialized.
+Unknown delivery is distinct from accepted delivery.
+
+The roster contains remote network-qualified identities.
+The locally selected identity is excluded from its own
+remote roster.
+
+Visible remote presence expires at the earlier of
+signed statement expiration and ownership freshness.
+Replay state survives visibility expiration.
+
+Graceful departure signs a terminal leave frame and
+releases authorization and transport resources.
+
+If departure overlaps an outstanding transmission,
+close immediately without attempting another send.
+Remote presence then expires independently.
+
+Cancellation, stale context, authorization expiration
+and connection loss terminate the visit.
+
+No automatic reconnection or reauthorization.
+Already dispatched network messages cannot be recalled.
+
+The engine accepts an injected transport backend.
+Regression uses simulated transport and ownership
+responses with real P-256 cryptography.
+
+No production UI or live Waku connectivity is enabled
+by this milestone.

@@ -96,7 +96,8 @@ export function createTavernPlayerRegistry(
   }
 
   function apply(
-    frame: AuthenticatedPresenceFrame
+    frame: AuthenticatedPresenceFrame,
+    ownershipValidUntil = frame.credential.expiresAt
   ): RegistryOutcome {
     if (closed) return 'closed';
 
@@ -107,6 +108,8 @@ export function createTavernPlayerRegistry(
     const { credential, statement } = frame;
 
     if (
+      !Number.isSafeInteger(ownershipValidUntil) ||
+      ownershipValidUntil <= now ||
       credential.expiresAt <= now ||
       statement.expiresAt <= now
     ) {
@@ -172,7 +175,10 @@ export function createTavernPlayerRegistry(
       credentialExpiresAt: credential.expiresAt,
       sequence: statement.sequence,
       issuedAt: statement.issuedAt,
-      expiresAt: statement.expiresAt,
+      expiresAt: Math.min(
+        statement.expiresAt,
+        ownershipValidUntil
+      ),
       departed: statement.kind === 'leave'
     }));
 

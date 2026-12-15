@@ -244,7 +244,7 @@ export function createTavernReceiver(
 
       if (clock() >= freshness) return 'expired';
 
-      return registry.apply(frame);
+      return registry.apply(frame, freshness);
     } catch (error) {
       if (closed) return 'closed';
 
