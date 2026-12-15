@@ -56,6 +56,12 @@ import { classifyCast } from './protocol/castKind';
 import { cartridgeCurator } from './cartridges/cartridge';
 import { usePersonalWorld } from './ui/PersonalWorld';
 import { CharacterProfile } from './ui/CharacterProfile';
+import {
+  followInteractionTarget,
+  desiredFollowState,
+  followInteractionLabel
+} from './ui/followInteraction';
+import { useFollowInteraction } from './ui/useFollowInteraction';
 import { useReplies } from './reader/useReplies';
 import {
   collectArrivals, reconcileUnread
@@ -560,6 +566,36 @@ function Reader({
 
   const interactionTarget = conversation ? reply : cast;
 
+  const followTarget = interactionOpen
+    ? followInteractionTarget(
+        reactionTarget.current,
+        publishing.actor
+      )
+    : null;
+
+  const followEnabled =
+    interactionOpen &&
+    !paused &&
+    publishing.phase === 'active' &&
+    publishing.connected &&
+    !!publishing.authorization &&
+    !publishing.busy &&
+    !!followTarget;
+
+  const followStatus = useFollowInteraction(
+    publishing.actor,
+    followTarget,
+    publishing.authorization,
+    followEnabled,
+    publishing.followRevision
+  );
+
+  const canFollowTarget =
+    followEnabled &&
+    desiredFollowState(followStatus) !== null &&
+    !!reactionTarget.current &&
+    !isRemovedCast(feed.removed, reactionTarget.current);
+
   const canDeleteTarget =
     publishing.phase === 'active' &&
     publishing.connected &&
@@ -749,6 +785,29 @@ function Reader({
     conversation ? canDescend : canExplore;
 
   function selectInteraction(selection: number) {
+    if (selection === 10) {
+      const desired = desiredFollowState(followStatus);
+
+      if (!canFollowTarget ||
+          desired === null ||
+          !followTarget ||
+          !publishing.actor ||
+          !publishing.authorization ||
+          followInteractionTarget(
+            reactionTarget.current,
+            publishing.actor
+          ) !== followTarget) return;
+
+      void publishing.setFollow(
+        followTarget,
+        desired,
+        publishing.actor,
+        publishing.authorization
+      );
+
+      return;
+    }
+
     if (selection === 9) {
       if (!canDeleteTarget ||
           !reactionTarget.current ||
@@ -925,6 +984,7 @@ function Reader({
 
         if (cartridge === 'live') available.push(8);
         if (canDeleteTarget) available.push(9);
+        if (followTarget) available.push(10);
 
         setInteractionSelection(current => {
           const index = available.indexOf(current);
@@ -1115,7 +1175,8 @@ function Reader({
     character, interactionOpen, interactionSelection,
     personalWorld, world, worldIndex, publishing,
     replyDraft, replySubmitting, composerSelection,
-    deletionDraft, deletionSelection, deletionPending, deletionReady
+    deletionDraft, deletionSelection, deletionPending, deletionReady,
+    followTarget, followStatus, canFollowTarget
   ]);
 
   if (personalWorld) {
@@ -1395,12 +1456,18 @@ function Reader({
           'Undo recast',
           'Reply',
           'Compose cast',
-          'Delete cast'
+          'Delete cast',
+          publishing.busy === 'follow'
+            ? 'Confirming relationship…'
+            : followInteractionLabel(followStatus)
         ]
           .map((option, i) => (
           <button
-            key={option}
-            hidden={i === 9 && !canDeleteTarget}
+            key={i === 10 ? 'follow-character' : option}
+            hidden={
+              (i === 9 && !canDeleteTarget) ||
+              (i === 10 && !followTarget)
+            }
             className={
               i === interactionSelection
                 ? 'interaction-option selected'
@@ -1408,6 +1475,7 @@ function Reader({
             }
             disabled={
               (i === 9 && !canDeleteTarget) ||
+              (i === 10 && !canFollowTarget) ||
               (i === 0 && !reactionTarget.current) ||
               (i === 1 && !conversationAvailable) ||
               (i >= 3 && (
@@ -1455,6 +1523,12 @@ function Reader({
               ? `Acting as Hypersnap #${publishing.actor}`
               : 'Enable publishing in Player Profile'}
           </small>
+
+          {publishing.busy === 'follow' && (
+            <small role="status">
+              Confirming relationship on both Hypersnap nodes…
+            </small>
+          )}
 
           {publishing.busy === 'reaction' && (
             <small role="status">

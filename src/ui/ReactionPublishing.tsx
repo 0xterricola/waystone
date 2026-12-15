@@ -25,7 +25,7 @@ type Registration =
 
 type Operation =
   'authorize' | 'reaction' | 'reply' | 'original' |
-  'remove' | 'revoke';
+  'remove' | 'revoke' | 'follow';
 
 export function useReactionPublishing(
   session: HypersnapSession | undefined,
@@ -45,6 +45,7 @@ export function useReactionPublishing(
   const [message, setMessage] = useState('');
   const [qr, setQr] = useState('');
   const [actor, setActor] = useState<string | null>(null);
+  const [followRevision, setFollowRevision] = useState(0);
 
   const authorizationRef = useRef<object | null>(null);
   const [authorization, setAuthorization] =
@@ -261,6 +262,45 @@ export function useReactionPublishing(
     return setReaction(target, 'recast', recast);
   }
 
+  async function setFollow(
+    targetFid: string,
+    following: boolean,
+    expectedActor: string,
+    expectedAuthorization: object
+  ): Promise<void> {
+    try {
+      await run('follow', async signal => {
+        const active = registration.current;
+
+        if (!active?.canPublish() ||
+            authorizationRef.current !== expectedAuthorization ||
+            currentSession.current?.identity.fid !== expectedActor ||
+            currentSession.current?.identity.network !== 'hypersnap' ||
+            targetFid === expectedActor) {
+          throw new Error('Follow authorization or target changed');
+        }
+
+        const result = await active.setFollow(
+          targetFid, following, signal
+        );
+
+        setMessage(
+          result.status === 'unchanged'
+            ? following
+              ? 'Already following this character.'
+              : 'Already not following this character.'
+            : following
+              ? 'Follow confirmed on both nodes.'
+              : 'Relationship absence confirmed on both nodes.'
+        );
+      });
+    } finally {
+      // Never infer the relationship from the requested action.
+      // Every attempted operation requires fresh discovery.
+      setFollowRevision(value => value + 1);
+    }
+  }
+
   async function publishReply(
     parent: ReactionTarget,
     text: string,
@@ -373,6 +413,8 @@ export function useReactionPublishing(
     authorize,
     setLike,
     setRecast,
+    setFollow,
+    followRevision,
     publishReply,
     publishOriginalCast,
     removeCast,
