@@ -16,6 +16,13 @@ import {
 } from 'react';
 
 import type { HypersnapSession } from '../auth/hypersnap';
+
+import {
+  publishingBindingChanged,
+  isAuthorizationContextCurrent,
+  isCurrentPublishingOperation,
+  type AuthorizationContext
+} from './publishingTransition';
 import type { ReactionTarget } from '../protocol/reactionStateApi';
 import type {
   createReactionRegistration
@@ -30,9 +37,18 @@ type Operation =
 
 export function useReactionPublishing(
   session: HypersnapSession | undefined,
-  profileVisible: boolean
+  profileVisible: boolean,
+  selection: object | null
 ) {
   const currentSession = useRef(session);
+
+  const renderedContext: AuthorizationContext = {
+    session,
+    selection,
+    profileVisible
+  };
+
+  const committedContext = useRef(renderedContext);
 
   const registration = useRef<Registration | null>(null);
 
@@ -63,31 +79,36 @@ export function useReactionPublishing(
     if (state?.phase !== 'active') {
       invalidateAuthorization();
     }
-    setPhase(
-      registration.current?.getState().phase ?? 'disabled'
-    );
+    setPhase(state?.phase ?? 'disabled');
   }
 
   useLayoutEffect(() => {
-    if (currentSession.current !== session) {
+    const previous = committedContext.current;
+    committedContext.current = renderedContext;
+
+    if (
+      publishingBindingChanged(previous, renderedContext)
+    ) {
       invalidateAuthorization();
+
+      if (pending.current?.operation !== 'revoke') {
+        pending.current?.controller.abort();
+      }
+
+      // Force the engine to observe invalidation even
+      // if a new selection contains the same session.
+      currentSession.current = undefined;
+      refresh();
+
+      currentSession.current = session;
+      refresh();
     }
 
-    currentSession.current = session;
-
-    if (pending.current?.operation !== 'revoke') {
-      pending.current?.controller.abort();
-    }
-
-    refresh();
-  }, [session]);
-
-  useLayoutEffect(() => {
     if (!profileVisible &&
         pending.current?.operation === 'authorize') {
       pending.current.controller.abort();
     }
-  }, [profileVisible]);
+  }, [session, selection, profileVisible]);
 
   useEffect(() => {
     if (phase === 'disabled' || phase === 'closed') return;
@@ -152,9 +173,28 @@ export function useReactionPublishing(
   }
 
   function authorize(): Promise<void> {
-    const expected = currentSession.current;
+    // Capture the originating render, never substitute
+    // a newer session for an old event callback.
+    const expected = session;
+    const expectedContext = renderedContext;
 
-    if (!expected) return Promise.resolve();
+    function requireCurrentContext(): void {
+      if (!isAuthorizationContextCurrent(
+        expectedContext,
+        committedContext.current
+      )) {
+        throw new Error(
+          'Publishing selection or profile changed'
+        );
+      }
+    }
+
+    if (!expected || !isAuthorizationContextCurrent(
+      expectedContext,
+      committedContext.current
+    )) {
+      return Promise.resolve();
+    }
 
     return run('authorize', async signal => {
       const [module, qrCode] = await Promise.all([
@@ -164,8 +204,23 @@ export function useReactionPublishing(
 
       signal.throwIfAborted();
 
+      requireCurrentContext();
+
       if (currentSession.current !== expected) {
         throw new Error('Publishing identity changed');
+      }
+
+      const existingPhase =
+        registration.current?.getState().phase;
+
+      if (
+        existingPhase &&
+        existingPhase !== 'disabled' &&
+        existingPhase !== 'closed'
+      ) {
+        throw new Error(
+          'Existing signer requires recovery or revocation'
+        );
       }
 
       if (!registration.current) {
@@ -185,17 +240,23 @@ export function useReactionPublishing(
             margin: 2,
             errorCorrectionLevel: 'M'
           }).then(image => {
-            if (!signal.aborted &&
-                pending.current?.controller.signal === signal) {
+            if (isCurrentPublishingOperation(
+              pending.current, signal
+            )) {
               setQr(image);
             }
           }).catch(() => {
-            if (!signal.aborted) cancel();
+            if (isCurrentPublishingOperation(
+              pending.current, signal
+            )) {
+              pending.current?.controller.abort();
+            }
           });
         }
       );
 
       signal.throwIfAborted();
+      requireCurrentContext();
 
       if (!registration.current.canPublish()) {
         throw new Error('Publishing authorization inactive');

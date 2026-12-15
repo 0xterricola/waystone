@@ -1976,7 +1976,10 @@ function App() {
     selectedPublishing.kind === 'ready'
       ? selectedPublishing.session as HypersnapSession
       : undefined,
-    paused && playerOpen && !signingIn
+    paused && playerOpen && !signingIn,
+    selectedPublishing.kind === 'ready'
+      ? publishingSelection
+      : null
   );
 
   const completeSignIn = useAuthCallback(
