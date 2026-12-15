@@ -361,10 +361,37 @@ export default function Tavern({
         throw new Error('Tavern transport occupied');
       }
 
+      let backend = backendModule.createWakuBackend();
+
+      if (import.meta.env.DEV) {
+        const { resolveLogosExperiment } = await import(
+          '../tavern/logosExperiment'
+        );
+
+        const experiment = resolveLogosExperiment(
+          true,
+          import.meta.env.VITE_TAVERN_LOGOS_ENDPOINT
+        );
+
+        if (experiment) {
+          const { createLogosBackend } = await import(
+            '../tavern/logosBackend'
+          );
+
+          backend = createLogosBackend(experiment);
+        }
+      }
+
+      requireCurrent(visit);
+
+      if (transportOwner) {
+        throw new Error('Tavern transport occupied');
+      }
+
       const engine =
         engineModule.createTavernPresenceEngine({
           authorization,
-          backend: backendModule.createWakuBackend(),
+          backend,
           signal: visit.controller.signal,
           isCurrent: () => isCurrent(visit),
 

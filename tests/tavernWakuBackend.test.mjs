@@ -29,7 +29,7 @@ const {
   Buffer.from(compiled.outputFiles[0].text).toString('base64')
 );
 
-function fixture() {
+function fixture(experiment) {
   const calls = [];
   const received = [];
   const pushes = [];
@@ -124,7 +124,7 @@ function fixture() {
         return node;
       }
     };
-  });
+  }, experiment);
 
   const controller = new AbortController();
 
@@ -588,3 +588,144 @@ test('Waku backend ignores connection events after explicit close',
     );
   }
 );
+
+
+// Experimental Logos lifecycle regressions
+
+function experimentalFixture() {
+  let connected = true;
+  const stages = [];
+
+  const experiment = {
+    config: {
+      address: '/dns4/localhost/tcp/18000/wss/p2p/test',
+      clusterId: 42,
+      shardCount: 8
+    },
+    muxer: { streamMuxers: [] },
+
+    async dial(node, address) {
+      stages.push('dial');
+      assert.equal(address, experiment.config.address);
+    },
+
+    async ready(node, signal) {
+      signal.throwIfAborted();
+      stages.push('ready');
+    },
+
+    connected() {
+      return connected;
+    }
+  };
+
+  return {
+    ...fixture(experiment),
+    stages,
+    experiment,
+    loseOriginal() {
+      connected = false;
+    }
+  };
+}
+
+test('Logos experiment disables public discovery', async () => {
+  const h = experimentalFixture();
+  const connection = await h.open();
+
+  try {
+    const options = h.options();
+
+    assert.equal(options.defaultBootstrap, false);
+    assert.deepEqual(options.discovery, {
+      dns: false,
+      peerExchange: false,
+      peerCache: false
+    });
+
+    assert.equal(options.networkConfig.clusterId, 42);
+    assert.equal(options.networkConfig.numShardsInCluster, 8);
+    assert.equal(options.libp2p, h.experiment.muxer);
+    assert.deepEqual(h.stages, ['dial', 'ready']);
+  } finally {
+    await connection.close();
+  }
+});
+
+test('Logos rejects replacement connection before submission', async () => {
+  const h = experimentalFixture();
+  const connection = await h.open();
+
+  try {
+    h.loseOriginal();
+
+    await assert.rejects(() =>
+      connection.send(
+        new Uint8Array([1]),
+        h.controller.signal
+      )
+    );
+
+    assert.equal(h.pushes.length, 0);
+    assert.ok(h.calls.includes('connection-lost'));
+  } finally {
+    await connection.close();
+  }
+});
+
+test('Logos rejects acknowledgement after original connection loss', async () => {
+  const h = experimentalFixture();
+  const connection = await h.open();
+
+  h.node.lightPush.send = async () => {
+    h.loseOriginal();
+    return { successes: [{}], failures: [] };
+  };
+
+  try {
+    assert.equal(
+      await connection.send(
+        new Uint8Array([1]),
+        h.controller.signal
+      ),
+      'unknown'
+    );
+
+    assert.ok(h.calls.includes('connection-lost'));
+  } finally {
+    await connection.close();
+  }
+});
+
+test('Stalled SDK shutdown fails closed within deadline', {
+  timeout: 8000
+}, async () => {
+  const h = fixture();
+  const connection = await h.open();
+
+  let stops = 0;
+
+  h.node.stop = () => {
+    stops++;
+    return new Promise(() => {});
+  };
+
+  const started = performance.now();
+  const closing = connection.close();
+
+  assert.equal(connection.close(), closing);
+
+  await assert.rejects(closing, {
+    name: 'TavernCleanupError'
+  });
+
+  assert.ok(performance.now() - started < 7000);
+  assert.equal(stops, 1);
+
+  await assert.rejects(() =>
+    connection.send(
+      new Uint8Array([1]),
+      h.controller.signal
+    )
+  );
+});

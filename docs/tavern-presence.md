@@ -651,3 +651,37 @@ acknowledgement does not establish recipient delivery.
 
 Live public-network interoperability remains subject
 to production acceptance.
+
+## Experimental native Logos Delivery transport
+
+Development-only integration, validated December 15, 2026.
+
+The experimental backend uses an explicitly configured loopback
+WSS endpoint, cluster 42, eight shards and Yamux 7.0.4.
+Public bootstrap and discovery are disabled.
+
+Enable the experiment locally with the following shell command:
+
+    export VITE_TAVERN_LOGOS_ENDPOINT="$(cat "$HOME/Developer/logos-browser-interop/lab/runtime/peer-multiaddr.txt")"
+    npm run dev -- --host 127.0.0.1
+
+The endpoint must use WSS port 18000 and include the expected
+native peer identity.
+
+The self-signed lab certificate requires a scoped browser
+trust exception. Never disable certificate validation globally.
+
+Validation includes signed presence joins, heartbeats,
+mutual player discovery and departure through native Logos
+Delivery using two independent browser contexts.
+
+Account ownership verification in the acceptance fixture is
+synthetic. Session signatures and network transport are real.
+
+Production builds exclude the experimental backend and Yamux.
+Public activation remains blocked by WSS infrastructure
+availability and maintained Yamux compatibility.
+
+Shutdown timeout indicates uncertain cleanup rather than
+successful resource disposal. Never reuse an uncertain
+transport session or retry ambiguous submissions automatically.

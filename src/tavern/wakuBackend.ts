@@ -10,6 +10,38 @@ import {
 } from './transport';
 
 import { TAVERN_CONTENT_TOPIC } from './protocol';
+import type { LogosExperiment } from './logosExperiment';
+
+type ExperimentalTransport = Readonly<{
+  config: LogosExperiment;
+  muxer: NonNullable<
+    Parameters<WakuSdk['createLightNode']>[0]
+  >['libp2p'];
+  dial: (node: LightNode, address: string) => Promise<void>;
+  ready: (node: LightNode, signal: AbortSignal) => Promise<void>;
+  connected: (node: LightNode) => boolean;
+}>;
+
+async function boundedShutdown(
+  operation: Promise<void>
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  try {
+    await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(
+          new TavernCleanupError([
+            new Error('Waku shutdown deadline exceeded')
+          ])
+        ), 5_000);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export { TAVERN_CONTENT_TOPIC } from './protocol';
 
@@ -24,7 +56,8 @@ type WakuSdk = Pick<
 type LoadSdk = () => Promise<WakuSdk>;
 
 export function createWakuBackend(
-  loadSdk: LoadSdk = () => import('@waku/sdk')
+  loadSdk: LoadSdk = () => import('@waku/sdk'),
+  experiment?: ExperimentalTransport
 ): TavernTransportBackend {
   return Object.freeze({
     async open(signal, receive, onConnectionLost) {
@@ -90,7 +123,7 @@ export function createWakuBackend(
                 node.filter.unsubscribeAll();
               }
             } finally {
-              await node.stop();
+              await boundedShutdown(node.stop());
 
               if (
                 uncertainStartup ||
@@ -115,16 +148,18 @@ export function createWakuBackend(
         console.info('[Tavern] Creating Waku node');
         node = await sdk.createLightNode({
           autoStart: false,
-          defaultBootstrap: true,
+          defaultBootstrap: !experiment,
           discovery: {
-            dns: true,
-            peerExchange: true,
+            dns: !experiment,
+            peerExchange: !experiment,
             peerCache: false
           },
           networkConfig: {
-            clusterId: TAVERN_CLUSTER_ID,
-            numShardsInCluster: TAVERN_SHARD_COUNT
-          }
+            clusterId: experiment?.config.clusterId ?? TAVERN_CLUSTER_ID,
+            numShardsInCluster:
+              experiment?.config.shardCount ?? TAVERN_SHARD_COUNT
+          },
+          ...(experiment ? { libp2p: experiment.muxer } : {})
         });
 
         signal.throwIfAborted();
@@ -138,6 +173,12 @@ export function createWakuBackend(
 
         signal.throwIfAborted();
 
+        if (experiment) {
+          stage = 'explicit Logos dial';
+          await experiment.dial(node, experiment.config.address);
+          signal.throwIfAborted();
+        }
+
         stage = 'peer discovery';
         console.info('[Tavern] Discovering LightPush and Filter peers');
         await node.waitForPeers([
@@ -146,6 +187,12 @@ export function createWakuBackend(
         ], 15_000);
 
         signal.throwIfAborted();
+
+        if (experiment) {
+          stage = 'Logos metadata readiness';
+          await experiment.ready(node, signal);
+          signal.throwIfAborted();
+        }
 
         console.info('[Tavern] Required peers discovered');
         stage = 'routing configuration';
@@ -207,7 +254,10 @@ export function createWakuBackend(
 
         monitoring = true;
 
-        if (!node.isConnected()) {
+        if (
+          !node.isConnected() ||
+          (experiment && !experiment.connected(node))
+        ) {
           throw new Error(
             'Waku disconnected during initialization'
           );
@@ -223,7 +273,10 @@ export function createWakuBackend(
           ): Promise<SendOutcome> {
             sendSignal.throwIfAborted();
 
-            if (!connectedNode.isConnected()) {
+            if (
+              !connectedNode.isConnected() ||
+              (experiment && !experiment.connected(connectedNode))
+            ) {
               connectionLost();
             }
 
@@ -250,6 +303,13 @@ export function createWakuBackend(
             );
 
             sendSignal.throwIfAborted();
+
+            if (
+              experiment &&
+              !experiment.connected(connectedNode)
+            ) {
+              connectionLost();
+            }
 
             console.info(
               '[Tavern] LightPush result:',
