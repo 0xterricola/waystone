@@ -16,7 +16,7 @@ export const TAVERN_SHARD_COUNT = 8;
 
 type WakuSdk = Pick<
   typeof import('@waku/sdk'),
-  'createLightNode' | 'Protocols'
+  'createLightNode' | 'Protocols' | 'WakuEvent'
 >;
 
 type LoadSdk = () => Promise<WakuSdk>;
@@ -25,7 +25,7 @@ export function createWakuBackend(
   loadSdk: LoadSdk = () => import('@waku/sdk')
 ): TavernTransportBackend {
   return Object.freeze({
-    async open(signal, receive) {
+    async open(signal, receive, onConnectionLost) {
       signal.throwIfAborted();
 
       const sdk = await loadSdk();
@@ -35,7 +35,23 @@ export function createWakuBackend(
       let node: LightNode | null = null;
       let active = false;
       let subscriptionAttempted = false;
+      let monitoring = false;
       let closing: Promise<void> | null = null;
+
+      function connectionLost(): void {
+        if (!active) return;
+
+        active = false;
+        onConnectionLost();
+      }
+
+      function connectionChanged(
+        event: CustomEvent<boolean>
+      ): void {
+        if (event.detail === false) {
+          connectionLost();
+        }
+      }
 
       function close(): Promise<void> {
         active = false;
@@ -45,6 +61,15 @@ export function createWakuBackend(
             if (!node) return;
 
             try {
+              if (monitoring) {
+                node.events.removeEventListener(
+                  sdk.WakuEvent.Connection,
+                  connectionChanged
+                );
+
+                monitoring = false;
+              }
+
               if (subscriptionAttempted) {
                 node.filter.unsubscribeAll();
               }
@@ -130,6 +155,19 @@ export function createWakuBackend(
 
         const connectedNode = node;
 
+        node.events.addEventListener(
+          sdk.WakuEvent.Connection,
+          connectionChanged
+        );
+
+        monitoring = true;
+
+        if (!node.isConnected()) {
+          throw new Error(
+            'Waku disconnected during initialization'
+          );
+        }
+
         active = true;
 
         return Object.freeze({
@@ -139,9 +177,12 @@ export function createWakuBackend(
           ): Promise<SendOutcome> {
             sendSignal.throwIfAborted();
 
+            if (!connectedNode.isConnected()) {
+              connectionLost();
+            }
+
             if (
               !active ||
-              !connectedNode.isConnected() ||
               !(payload instanceof Uint8Array) ||
               payload.byteLength === 0 ||
               payload.byteLength > MAX_TAVERN_PAYLOAD

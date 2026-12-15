@@ -21,7 +21,8 @@ export interface TavernConnection {
 export interface TavernTransportBackend {
   open(
     signal: AbortSignal,
-    receive: (payload: Uint8Array) => void
+    receive: (payload: Uint8Array) => void,
+    onConnectionLost: () => void
   ): Promise<TavernConnection>;
 }
 
@@ -130,6 +131,13 @@ export function createTavernTransport(
         } catch {
           // Consumer failure must not interrupt
           // transport subscription processing.
+        }
+      }, () => {
+        if (
+          phase === 'connecting' ||
+          phase === 'connected'
+        ) {
+          fail();
         }
       });
     });

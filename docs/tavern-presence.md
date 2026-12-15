@@ -116,3 +116,30 @@ interoperability validation.
 
 Adapter tests exercise synthetic SDK dependencies.
 Browser bundling does not establish runtime connectivity.
+
+## Connection loss
+
+The Waku adapter propagates connection-loss events
+to the independent transport lifecycle.
+
+Loss of connectivity:
+
+- Invalidates pending sends.
+- Suppresses subsequent incoming messages.
+- Moves the transport into failed state.
+- Removes network event listeners.
+- Unsubscribes and stops the Waku node.
+
+A previously failed instance cannot reconnect.
+A fresh transport instance is required.
+
+The adapter also checks connectivity before sending
+and before completing initialization.
+
+Connection events do not establish continuous Filter
+subscription availability or end-to-end delivery.
+
+SDK operations already dispatched may still complete
+after cancellation. Their outcome remains unknown.
+
+No automatic rejoin or presence announcement.

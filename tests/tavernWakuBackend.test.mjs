@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const compiled = await build({
-  entryPoints: ['src/tavern/wakuBackend.ts'],
+  stdin: {
+    contents: `
+      export * from './src/tavern/wakuBackend.ts';
+      export * from './src/tavern/transport.ts';
+    `,
+    resolveDir: process.cwd(),
+    loader: 'ts'
+  },
   bundle: true,
   platform: 'browser',
   format: 'esm',
@@ -14,6 +21,7 @@ const compiled = await build({
 
 const {
   createWakuBackend,
+  createTavernTransport,
   TAVERN_CONTENT_TOPIC,
   TAVERN_CLUSTER_ID
 } = await import(
@@ -36,6 +44,8 @@ function fixture() {
   const pubsubTopic = '/waku/2/rs/1/3';
 
   const node = {
+    events: new EventTarget(),
+
     async start() {
       calls.push('start');
     },
@@ -99,6 +109,10 @@ function fixture() {
     loads++;
 
     return {
+      WakuEvent: {
+        Connection: 'waku:connection'
+      },
+
       Protocols: {
         LightPush: 'lightpush',
         Filter: 'filter'
@@ -115,6 +129,7 @@ function fixture() {
   const controller = new AbortController();
 
   return {
+    backend,
     node,
     calls,
     pushes,
@@ -125,7 +140,8 @@ function fixture() {
 
     open: () => backend.open(
       controller.signal,
-      payload => received.push(payload)
+      payload => received.push(payload),
+      () => calls.push('connection-lost')
     ),
 
     deliver(payload, overrides = {}) {
@@ -140,6 +156,16 @@ function fixture() {
 
     setConnected(value) {
       connected = value;
+    },
+
+    disconnect() {
+      connected = false;
+
+      node.events.dispatchEvent(
+        new CustomEvent('waku:connection', {
+          detail: false
+        })
+      );
     },
 
     setSubscribeResult(value) {
@@ -368,3 +394,197 @@ test('Waku backend never dispatches an already cancelled send', async () => {
 
   await connection.close();
 });
+
+test('integrated Waku transport sends and receives through adapter',
+  async () => {
+    const f = fixture();
+    const received = [];
+
+    const transport = createTavernTransport(
+      f.backend,
+      payload => received.push(payload)
+    );
+
+    assert.equal(f.loads(), 0);
+
+    await transport.connect();
+
+    assert.equal(transport.getPhase(), 'connected');
+
+    f.deliver(Uint8Array.of(1, 2));
+
+    assert.deepEqual(received, [
+      Uint8Array.of(1, 2)
+    ]);
+
+    assert.equal(
+      await transport.send(Uint8Array.of(3)),
+      'accepted'
+    );
+
+    assert.equal(f.pushes.length, 1);
+
+    await transport.close();
+
+    assert.equal(transport.getPhase(), 'closed');
+  }
+);
+
+test('integrated Waku transport fails closed on connection loss',
+  async () => {
+    const f = fixture();
+    const received = [];
+
+    const transport = createTavernTransport(
+      f.backend,
+      payload => received.push(payload)
+    );
+
+    await transport.connect();
+
+    f.disconnect();
+
+    assert.equal(transport.getPhase(), 'failed');
+
+    f.deliver(Uint8Array.of(1));
+
+    assert.equal(received.length, 0);
+
+    await assert.rejects(
+      transport.send(Uint8Array.of(2))
+    );
+
+    assert.equal(f.pushes.length, 0);
+
+    // A recovered peer does not reactivate an old transport.
+    f.setConnected(true);
+
+    f.node.events.dispatchEvent(
+      new CustomEvent('waku:connection', {
+        detail: true
+      })
+    );
+
+    assert.equal(transport.getPhase(), 'failed');
+
+    await assert.rejects(transport.connect());
+
+    await transport.close();
+
+    assert.equal(
+      f.calls.filter(call => call === 'stop').length,
+      1
+    );
+  }
+);
+
+test('integrated Waku transport cancels pending send on disconnect',
+  async () => {
+    const f = fixture();
+
+    let resolvePush;
+    let dispatched;
+
+    const started = new Promise(resolve => {
+      dispatched = resolve;
+    });
+
+    f.node.lightPush.send = async () => {
+      dispatched();
+
+      return new Promise(resolve => {
+        resolvePush = resolve;
+      });
+    };
+
+    const transport = createTavernTransport(
+      f.backend,
+      () => {}
+    );
+
+    await transport.connect();
+
+    const pending = transport.send(Uint8Array.of(1));
+
+    await started;
+
+    f.disconnect();
+
+    assert.equal(await pending, 'unknown');
+    assert.equal(transport.getPhase(), 'failed');
+
+    resolvePush({
+      successes: [{}],
+      failures: []
+    });
+
+    await transport.close();
+
+    assert.equal(transport.getPhase(), 'closed');
+  }
+);
+
+test('Waku backend rejects lost connectivity during subscription',
+  async () => {
+    const f = fixture();
+
+    f.node.filter.subscribe = async () => {
+      f.setConnected(false);
+      return true;
+    };
+
+    await assert.rejects(
+      f.open(),
+      /disconnected during initialization/
+    );
+
+    assert.equal(f.calls.at(-1), 'stop');
+  }
+);
+
+test('Waku backend detects silent connectivity loss before sending',
+  async () => {
+    const f = fixture();
+
+    const transport = createTavernTransport(
+      f.backend,
+      () => {}
+    );
+
+    await transport.connect();
+
+    f.setConnected(false);
+
+    assert.equal(
+      await transport.send(Uint8Array.of(1)),
+      'unknown'
+    );
+
+    assert.equal(transport.getPhase(), 'failed');
+    assert.equal(f.pushes.length, 0);
+
+    await transport.close();
+  }
+);
+
+test('Waku backend ignores connection events after explicit close',
+  async () => {
+    const f = fixture();
+
+    const connection = await f.open();
+
+    await connection.close();
+
+    f.disconnect();
+
+    assert.equal(
+      f.calls.includes('connection-lost'),
+      false
+    );
+
+    assert.equal(
+      f.calls.filter(call => call === 'stop').length,
+      1
+    );
+  }
+);
