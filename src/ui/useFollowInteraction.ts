@@ -6,6 +6,9 @@ import {
 import type {
   FollowInteractionStatus
 } from './followInteraction';
+import {
+  createFollowInteractionRefresh
+} from './followInteractionRefresh';
 
 interface RelationshipSnapshot {
   readonly actor: string;
@@ -31,11 +34,10 @@ export function useFollowInteraction(
     if (!enabled || !actor ||
         !target || !authorization) return;
 
-    const controller = new AbortController();
     let active = true;
 
     function publish(status: FollowInteractionStatus) {
-      if (!active || controller.signal.aborted) return;
+      if (!active) return;
 
       setSnapshot({
         actor: actor!,
@@ -46,29 +48,43 @@ export function useFollowInteraction(
       });
     }
 
-    void (async () => {
-      try {
+    const refresh = createFollowInteractionRefresh(
+      async signal => {
         const { createReactionStateApi } =
           await import('../protocol/reactionStateApi');
 
-        controller.signal.throwIfAborted();
+        signal.throwIfAborted();
 
         const state = await createReactionStateApi()
-          .getFollow(actor, target, controller.signal);
+          .getFollow(actor, target, signal);
 
-        publish(
-          state.following
-            ? 'following'
-            : 'not-following'
-        );
-      } catch {
-        publish('unavailable');
-      }
-    })();
+        return state.following;
+      },
+      publish
+    );
+
+    function visibilityChanged() {
+      refresh.setVisible(
+        document.visibilityState === 'visible'
+      );
+    }
+
+    document.addEventListener(
+      'visibilitychange',
+      visibilityChanged
+    );
+
+    visibilityChanged();
 
     return () => {
       active = false;
-      controller.abort();
+
+      document.removeEventListener(
+        'visibilitychange',
+        visibilityChanged
+      );
+
+      refresh.stop();
     };
   }, [actor, target, authorization, enabled, revision]);
 
