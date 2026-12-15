@@ -239,3 +239,35 @@ Tests use real P-256 signatures and synthetic trusted
 account-verifier fixtures, not live account verification.
 
 No credential or presence broadcasting is enabled.
+
+## Hypersnap Tavern authorization
+
+Dedicated EIP-191 wallet message, separate from login
+and social-feed publishing permissions.
+
+The signed message binds:
+
+- Tavern credential domain and version.
+- Audience and content topic.
+- Hypersnap network, FID and wallet address.
+- Fresh P-256 public key and join identifier.
+- Issuance and expiration timestamps.
+
+The message explicitly discloses the public nature
+of Tavern presence and conversations.
+
+Verification first recovers the wallet address from
+the signature, then independently resolves Hypersnap
+custody ownership using the existing registry resolver.
+
+Invalid signatures are rejected before registry lookup.
+
+Registry failure, ownership mismatch, cancellation
+and expiration fail closed.
+
+Regression tests use real wallet and presence signatures
+with synthetic registry responses. Live registry
+interoperability remains an acceptance requirement.
+
+Wallet approval and credential transmission are not
+enabled by this milestone.
