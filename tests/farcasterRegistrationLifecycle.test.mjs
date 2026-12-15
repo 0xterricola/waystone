@@ -1,0 +1,809 @@
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { blake3 } from '@noble/hashes/blake3';
+import { encodeFunctionData } from 'viem';
+import {
+  generatePrivateKey,
+  privateKeyToAccount
+} from 'viem/accounts';
+
+// Prevent accidental external network access.
+const originalFetch = globalThis.fetch;
+const originalSetTimeout = globalThis.setTimeout;
+
+let unexpectedFetches = 0;
+
+globalThis.fetch = async () => {
+  unexpectedFetches++;
+  throw new Error('External network access forbidden');
+};
+
+// Keep actual reconciliation delays, but do not keep
+// Node alive for authorization and recovery timers.
+globalThis.setTimeout = (...args) => {
+  const timer = originalSetTimeout(...args);
+
+  if (Number(args[1]) >= 60000) {
+    timer.unref();
+  }
+
+  return timer;
+};
+
+after(() => {
+  globalThis.fetch = originalFetch;
+  globalThis.setTimeout = originalSetTimeout;
+
+  assert.equal(unexpectedFetches, 0);
+});
+
+const compiled = await build({
+  stdin: {
+    contents: `
+      export {
+        createFarcasterRegistration
+      } from './src/auth/farcasterRegistration';
+
+      export {
+        createReactionAuthorization,
+        verifyReactionAuthorization
+      } from './src/auth/reactionAuthorization';
+
+      export {
+        createSessionKey
+      } from './src/auth/identity';
+    `,
+    resolveDir: process.cwd(),
+    loader: 'ts'
+  },
+  bundle: true,
+  platform: 'browser',
+  format: 'esm',
+  write: false,
+  logLevel: 'silent',
+
+  // WalletConnect is deliberately unavailable.
+  // Every other lifecycle dependency remains real.
+  plugins: [{
+    name: 'offline-wallet-boundary',
+
+    setup(build) {
+      build.onResolve(
+        { filter: /^\.\/walletConnect$/ },
+        () => ({
+          path: 'walletConnect',
+          namespace: 'offline-wallet'
+        })
+      );
+
+      build.onLoad(
+        { filter: /.*/, namespace: 'offline-wallet' },
+        () => ({
+          contents: `
+            export async function
+              approveReactionKeyWithWalletConnect() {
+                throw new Error(
+                  'Live wallet interaction forbidden'
+                );
+              }
+          `,
+          loader: 'js'
+        })
+      );
+    }
+  }]
+});
+
+const {
+  createFarcasterRegistration,
+  createReactionAuthorization,
+  verifyReactionAuthorization,
+  createSessionKey
+} = await import(
+  'data:text/javascript;base64,' +
+  Buffer.from(compiled.outputFiles[0].text)
+    .toString('base64')
+);
+
+const FID = '21024';
+
+const SNAP = 'https://snap.farcaster.xyz:3381';
+const CRACKLE = 'https://crackle.farcaster.xyz:3381';
+const OP = 'https://mainnet.optimism.io';
+
+const REGISTRY =
+  '0x00000000Fc6c5F01Fc30151999387Bb99A9f489b';
+
+const SCOPES = [
+  'MESSAGE_TYPE_CAST_ADD',
+  'MESSAGE_TYPE_CAST_REMOVE',
+  'MESSAGE_TYPE_REACTION_ADD',
+  'MESSAGE_TYPE_REACTION_REMOVE',
+  'MESSAGE_TYPE_LINK_ADD',
+  'MESSAGE_TYPE_LINK_REMOVE'
+];
+
+const signal = () => new AbortController().signal;
+
+const json = (value, status = 200) =>
+  new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      'Content-Type': 'application/json'
+    }
+  });
+
+const hex = bytes =>
+  '0x' + Buffer.from(bytes).toString('hex');
+
+function decodeFields(bytes) {
+  assert.ok(bytes instanceof Uint8Array);
+
+  let offset = 0;
+
+  function varint() {
+    let value = 0n;
+    let shift = 0n;
+
+    for (let i = 0; i < 10; i++) {
+      assert.ok(offset < bytes.length);
+
+      const byte = bytes[offset++];
+
+      value |= BigInt(byte & 127) << shift;
+
+      if (!(byte & 128)) {
+        assert.ok(value <= BigInt(Number.MAX_SAFE_INTEGER));
+        return Number(value);
+      }
+
+      shift += 7n;
+    }
+
+    throw new Error('Invalid protobuf varint');
+  }
+
+  const fields = new Map();
+
+  while (offset < bytes.length) {
+    const tag = varint();
+    const field = Math.floor(tag / 8);
+    const wire = tag % 8;
+
+    assert.ok(field > 0);
+    assert.ok(!fields.has(field));
+
+    if (wire === 0) {
+      fields.set(field, varint());
+    } else if (wire === 2) {
+      const length = varint();
+
+      assert.ok(offset + length <= bytes.length);
+
+      fields.set(
+        field,
+        bytes.slice(offset, offset + length)
+      );
+
+      offset += length;
+    } else {
+      throw new Error('Unexpected protobuf wire type');
+    }
+  }
+
+  return fields;
+}
+
+async function verifyEnvelope(bytes) {
+  const envelope = decodeFields(bytes);
+
+  assert.deepEqual(
+    [...envelope.keys()], [1, 2, 3, 4, 5, 6, 7]
+  );
+
+  const data = envelope.get(1);
+  const digest = envelope.get(2);
+  const signature = envelope.get(4);
+  const signer = envelope.get(6);
+
+  assert.equal(envelope.get(3), 1);
+  assert.equal(envelope.get(5), 1);
+
+  assert.deepEqual(data, envelope.get(7));
+  assert.deepEqual(
+    digest,
+    blake3(data, { dkLen: 20 })
+  );
+
+  assert.equal(signature.length, 64);
+  assert.equal(signer.length, 32);
+
+  const key = await crypto.subtle.importKey(
+    'raw', signer, 'Ed25519', false, ['verify']
+  );
+
+  assert.equal(
+    await crypto.subtle.verify(
+      'Ed25519', key, signature, digest
+    ),
+    true
+  );
+
+  const message = decodeFields(data);
+
+  assert.equal(String(message.get(2)), FID);
+  assert.equal(message.get(4), 1);
+
+  return {
+    message,
+    publicKey: hex(signer),
+    hash: hex(digest)
+  };
+}
+
+async function fixture(t, options = {}) {
+  // Fresh synthetic custody account; never exported or logged.
+  const owner = privateKeyToAccount(generatePrivateKey());
+
+  const custody = owner.address.toLowerCase();
+  const sessionKey = await createSessionKey();
+
+  const session = {
+    identity: {
+      network: 'farcaster',
+      fid: FID
+    },
+    expiresAt: Date.now() + 86400000,
+    key: sessionKey,
+    proof: {
+      network: 'farcaster',
+      version: 1,
+      publicKey: sessionKey.publicKey,
+      challenge: sessionKey.challenge,
+      message: 'Synthetic offline SIWF fixture',
+      signature: '0x' + 'ab'.repeat(65)
+    }
+  };
+
+  let currentSession = session;
+
+  let approval;
+  let approvalInput;
+  let registeredSigner;
+  let removed = false;
+
+  let userNonce = 7;
+  let requesterNonce = 2;
+
+  let nonceReads = 0;
+  let approvals = 0;
+  let addLag = options.addLag ?? 0;
+  let removalLag = options.removalLag ?? 0;
+  let splitRegistration = !!options.splitRegistration;
+
+  const calls = [];
+  const submissions = [];
+  const violations = [];
+
+  t.after(() => {
+    assert.deepEqual(violations, []);
+  });
+
+  function absentSigner() {
+    return json({
+      error: 'Failed to get signer',
+      error_detail:
+        'status: NotFound, message: "Active signer not found", ' +
+        'details: [], metadata: MetadataMap { headers: {} }'
+    }, 400);
+  }
+
+  async function route(input, init) {
+    const url = new URL(input);
+
+    assert.ok(
+      [SNAP, CRACKLE, OP].includes(url.origin),
+      'Unexpected network destination'
+    );
+
+    assert.equal(init.credentials, 'omit');
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.cache, 'no-store');
+
+    calls.push({
+      origin: url.origin,
+      path: url.pathname,
+      method: init.method
+    });
+
+    if (url.origin === OP) {
+      assert.equal(init.method, 'POST');
+
+      const request = JSON.parse(init.body);
+
+      if (request.method === 'eth_chainId') {
+        return json({
+          jsonrpc: '2.0',
+          id: request.id,
+          result: '0xa'
+        });
+      }
+
+      assert.equal(request.method, 'eth_call');
+
+      const [call, block] = request.params;
+
+      assert.equal(
+        call.to.toLowerCase(),
+        REGISTRY.toLowerCase()
+      );
+
+      assert.equal(block, 'latest');
+
+      assert.equal(
+        call.data,
+        encodeFunctionData({
+          abi: [{
+            type: 'function',
+            name: 'custodyOf',
+            stateMutability: 'view',
+            inputs: [{ name: 'fid', type: 'uint256' }],
+            outputs: [{ name: '', type: 'address' }]
+          }],
+          functionName: 'custodyOf',
+          args: [BigInt(FID)]
+        })
+      );
+
+      return json({
+        jsonrpc: '2.0',
+        id: request.id,
+        result: '0x' + custody.slice(2).padStart(64, '0')
+      });
+    }
+
+    if (url.pathname ===
+        '/v1/onChainIdRegistryEventByAddress') {
+      assert.equal(init.method, 'GET');
+      assert.equal(
+        url.searchParams.get('address'),
+        custody
+      );
+
+      return json({
+        type: 'EVENT_TYPE_ID_REGISTER',
+        chainId: 10,
+        fid: Number(FID),
+        idRegisterEventBody: {
+          eventType: 'Register',
+          to: custody
+        }
+      });
+    }
+
+    if (url.pathname === '/v1/signersByFid') {
+      assert.equal(init.method, 'GET');
+
+      assert.ok(
+        String(input).includes(
+          '&requesterFids[0]=' + FID
+        )
+      );
+
+      assert.equal(url.searchParams.get('fid'), FID);
+
+      nonceReads++;
+
+      return json({
+        signers: [],
+        gaslessSignerCount: registeredSigner && !removed
+          ? 1 : 0,
+        gaslessSignerLimit: 1000,
+
+        currentUserNonce:
+          options.nonceRace && nonceReads > 2
+            ? userNonce + 1
+            : userNonce,
+
+        requesterFidNonces: {
+          [FID]: requesterNonce
+        }
+      });
+    }
+
+    if (url.pathname === '/v1/signer') {
+      assert.equal(init.method, 'GET');
+      assert.equal(url.searchParams.get('fid'), FID);
+
+      assert.ok(registeredSigner);
+
+      assert.equal(
+        url.searchParams.get('signer'),
+        registeredSigner.key
+      );
+
+      if (removed) {
+        if (url.origin === CRACKLE && removalLag > 0) {
+          removalLag--;
+          return json({ signer: registeredSigner });
+        }
+
+        return absentSigner();
+      }
+
+      if (url.origin === CRACKLE) {
+        if (splitRegistration) {
+          return absentSigner();
+        }
+
+        if (addLag > 0) {
+          addLag--;
+          return absentSigner();
+        }
+      }
+
+      return json({ signer: registeredSigner });
+    }
+
+    assert.equal(url.pathname, '/v1/submitMessage');
+    assert.equal(url.origin, SNAP);
+    assert.equal(init.method, 'POST');
+
+    assert.equal(
+      init.headers['Content-Type'],
+      'application/octet-stream'
+    );
+
+    const envelope = await verifyEnvelope(init.body);
+    const { message, publicKey } = envelope;
+
+    const type = message.get(1);
+    const timestamp = message.get(3);
+
+    assert.ok(timestamp > 0);
+
+    if (type === 16) {
+      assert.equal(registeredSigner, undefined);
+      assert.ok(approval);
+
+      assert.deepEqual(
+        [...message.keys()], [1, 2, 3, 4, 19]
+      );
+
+      const body = decodeFields(message.get(19));
+
+      assert.deepEqual(
+        [...body.keys()],
+        [1, 2, 3, 4, 5, 6, 7, 9, 10]
+      );
+
+      assert.equal(hex(body.get(1)), publicKey);
+      assert.equal(publicKey, approvalInput.publicKey);
+      assert.equal(body.get(2), 1);
+
+      assert.equal(
+        hex(body.get(3)),
+        approval.custodySignature.toLowerCase()
+      );
+
+      assert.equal(body.get(4), timestamp + 300);
+      assert.equal(body.get(4), approval.deadline);
+      assert.equal(body.get(5), userNonce + 1);
+      assert.equal(body.get(5), approval.nonce);
+
+      assert.equal(
+        hex(body.get(6)),
+        approval.metadata.toLowerCase()
+      );
+
+      assert.equal(body.get(7), 1);
+
+      assert.deepEqual(
+        body.get(9),
+        Uint8Array.of(1, 2, 3, 4, 5, 6)
+      );
+
+      assert.equal(body.get(10), 3600);
+
+      userNonce = body.get(5);
+
+      const now = Math.floor(Date.now() / 1000);
+
+      registeredSigner = {
+        fid: Number(FID),
+        requestFid: Number(FID),
+        key: publicKey,
+        source: 'SIGNER_SOURCE_OFFCHAIN',
+        keyType: 1,
+        nonce: userNonce,
+        scopes: [...SCOPES],
+        ttl: 3600,
+        addedAt: now,
+        lastUsedAt: now,
+        expiresAt: now + 3600
+      };
+    } else {
+      assert.equal(type, 17);
+      assert.ok(registeredSigner);
+      assert.equal(removed, false);
+
+      assert.deepEqual(
+        [...message.keys()], [1, 2, 3, 4, 20]
+      );
+
+      const body = decodeFields(message.get(20));
+
+      assert.deepEqual(
+        [...body.keys()], [1, 3, 4, 5]
+      );
+
+      assert.equal(publicKey, registeredSigner.key);
+      assert.equal(hex(body.get(1)), publicKey);
+      assert.equal(body.get(3), 2);
+      assert.equal(body.get(4), timestamp + 300);
+      assert.equal(body.get(5), requesterNonce + 1);
+
+      requesterNonce = body.get(5);
+      removed = true;
+    }
+
+    submissions.push({
+      type,
+      publicKey,
+      hash: envelope.hash
+    });
+
+    // Simulate the node accepting the message while the
+    // client receives an ambiguous HTTP outcome.
+    return json(
+      {},
+      options.unknownSubmission ? 503 : 200
+    );
+  }
+
+  async function transport(input, init) {
+    try {
+      return await route(input, init);
+    } catch (error) {
+      violations.push(error.message);
+      throw error;
+    }
+  }
+
+  const engine = createFarcasterRegistration(
+    () => currentSession,
+    session,
+    custody,
+    {
+      transport,
+
+      async approve(input, approvalSignal) {
+        approvals++;
+
+        approvalSignal.throwIfAborted();
+
+        assert.equal(input.fid, FID);
+        assert.equal(input.custody, custody);
+        assert.equal(input.currentUserNonce, 7);
+
+        if (options.rejectWallet) {
+          throw new Error('Synthetic wallet rejection');
+        }
+
+        const authorization =
+          createReactionAuthorization(input);
+
+        approvalInput = { ...input };
+
+        // Both real EIP-712 signatures are produced
+        // and verified using the production verifier.
+        approval = await verifyReactionAuthorization(
+          input,
+          await owner.signTypedData(authorization.request),
+          await owner.signTypedData(authorization.keyAdd),
+          input.timestamp
+        );
+
+        return approval;
+      }
+    }
+  );
+
+  return {
+    engine,
+    calls,
+    submissions,
+
+    get approvals() { return approvals; },
+    get removed() { return removed; },
+
+    register() {
+      return engine.register(signal(), () => {});
+    },
+
+    revoke() {
+      return engine.revoke(signal());
+    },
+
+    disconnect() {
+      currentSession = undefined;
+    },
+
+    restoreAgreement() {
+      splitRegistration = false;
+    }
+  };
+}
+
+async function confirmRevoked(f) {
+  const result = await f.revoke();
+
+  assert.equal(result.status, 'absent');
+  assert.equal(f.engine.getState().phase, 'closed');
+  assert.equal(f.engine.canPublish(), false);
+  assert.equal(f.removed, true);
+
+  assert.deepEqual(
+    f.submissions.map(s => s.type),
+    [16, 17]
+  );
+
+  assert.equal(
+    f.submissions[0].publicKey,
+    f.submissions[1].publicKey
+  );
+
+  assert.notEqual(
+    f.submissions[0].hash,
+    f.submissions[1].hash
+  );
+}
+
+test('native registration and self-revocation lifecycle',
+  async t => {
+    const f = await fixture(t);
+
+    assert.equal(f.engine.canPublish(), false);
+
+    const active = await f.register();
+
+    assert.equal(active.phase, 'active');
+    assert.equal(f.engine.canPublish(), true);
+    assert.equal(f.approvals, 1);
+
+    assert.deepEqual(
+      f.submissions.map(s => s.type),
+      [16]
+    );
+
+    for (const origin of [SNAP, CRACKLE]) {
+      assert.equal(
+        f.calls.filter(c =>
+          c.origin === origin &&
+          c.path === '/v1/onChainIdRegistryEventByAddress'
+        ).length,
+        2
+      );
+
+      assert.equal(
+        f.calls.filter(c =>
+          c.origin === origin &&
+          c.path === '/v1/signersByFid'
+        ).length,
+        2
+      );
+    }
+
+    assert.equal(
+      f.calls.filter(c => c.origin === OP).length,
+      4
+    );
+
+    await confirmRevoked(f);
+
+    await assert.rejects(
+      f.revoke(),
+      /No revocable authorization/
+    );
+
+    assert.equal(f.submissions.length, 2);
+  }
+);
+
+test('ambiguous native submissions reconcile without retries',
+  async t => {
+    const f = await fixture(t, {
+      unknownSubmission: true,
+      addLag: 1,
+      removalLag: 1
+    });
+
+    await f.register();
+
+    assert.equal(f.engine.canPublish(), true);
+
+    assert.ok(
+      f.calls.filter(c =>
+        c.origin === CRACKLE &&
+        c.path === '/v1/signer'
+      ).length >= 2
+    );
+
+    assert.equal(f.submissions.length, 1);
+
+    await confirmRevoked(f);
+  }
+);
+
+test('nonce race prevents native key registration',
+  async t => {
+    const f = await fixture(t, {
+      nonceRace: true
+    });
+
+    await assert.rejects(
+      f.register(),
+      /Registration nonce changed/
+    );
+
+    assert.equal(f.approvals, 1);
+    assert.equal(f.submissions.length, 0);
+    assert.equal(f.engine.canPublish(), false);
+  }
+);
+
+test('wallet rejection prevents native dispatch',
+  async t => {
+    const f = await fixture(t, {
+      rejectWallet: true
+    });
+
+    await assert.rejects(
+      f.register(),
+      /Synthetic wallet rejection/
+    );
+
+    assert.equal(f.approvals, 1);
+    assert.equal(f.submissions.length, 0);
+    assert.equal(f.engine.canPublish(), false);
+  }
+);
+
+test('native revocation survives identity disconnect',
+  async t => {
+    const f = await fixture(t);
+
+    await f.register();
+
+    f.disconnect();
+
+    assert.equal(f.engine.canPublish(), false);
+
+    await confirmRevoked(f);
+  }
+);
+
+test('native signer disagreement prevents activation',
+  async t => {
+    const f = await fixture(t, {
+      splitRegistration: true
+    });
+
+    await assert.rejects(f.register());
+
+    assert.equal(
+      f.engine.getState().phase,
+      'uncertain'
+    );
+
+    assert.equal(f.engine.canPublish(), false);
+    assert.equal(f.submissions.length, 1);
+
+    // A later explicit revocation can recover once
+    // both native nodes observe the registered signer.
+    f.restoreAgreement();
+
+    await confirmRevoked(f);
+  }
+);
