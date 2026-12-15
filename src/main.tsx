@@ -2,7 +2,8 @@ import {
   invalidateCastEngagement
 } from './protocol/castEngagement';
 import {
-  invalidateHypersnapReplies
+  invalidateHypersnapReplies,
+  reconcileReplyIndex
 } from './reader/replies';
 import { CastEngagement } from './ui/CastEngagement';
 import {
@@ -314,6 +315,42 @@ function Reader({
   const reply = replies[
     Math.min(replyIndex, Math.max(0, replies.length - 1))
   ];
+
+  const conversationReplyPreview = useReplies(
+    conversation ?? undefined
+  );
+
+  // Reconcile confirmed-write invalidation and restored
+  // ancestor conversations without replacing the current
+  // reader location or interaction target.
+  useLayoutEffect(() => {
+    if (!conversation ||
+        conversationReplyPreview.status !== 'ready' ||
+        !conversationReplyPreview.result) {
+      return;
+    }
+
+    const incoming = conversationReplyPreview.result.replies;
+
+    if (incoming === cachedReplies) return;
+
+    const visible = incoming.filter(
+      item => !isRemovedCast(feed.removed, item)
+    );
+
+    const nextIndex = reconcileReplyIndex(
+      reply,
+      replyIndex,
+      visible
+    );
+
+    setReplies(incoming);
+    setReplyIndex(nextIndex);
+  }, [
+    conversation,
+    conversationReplyPreview.status,
+    conversationReplyPreview.result
+  ]);
 
   useLayoutEffect(() => {
     if (replyIndex >= replies.length) {

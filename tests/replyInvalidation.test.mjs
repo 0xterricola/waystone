@@ -52,6 +52,7 @@ const repliesUrl = moduleUrl(
 const {
   cachedReplies,
   discoverReplies,
+  reconcileReplyIndex,
   invalidateHypersnapReplies,
   subscribeReplyInvalidation
 } = await import(repliesUrl);
@@ -288,4 +289,99 @@ test('original casts and malformed or self-referential parents omit parent metad
     assert.equal(draft.parent, undefined);
     assert.equal(draft.target.fid, String(target.fid));
   }
+});
+
+
+test('new earlier replies do not displace the selected reply', () => {
+  const parent = cast(801);
+  const selected = reply(parent, 804);
+
+  const next = [
+    reply(parent, 802),
+    reply(parent, 803),
+    selected
+  ];
+
+  assert.equal(
+    reconcileReplyIndex(selected, 0, next),
+    2
+  );
+});
+
+test('selection survives removal of an earlier reply', () => {
+  const parent = cast(811);
+  const selected = reply(parent, 814);
+
+  const next = [
+    reply(parent, 813),
+    selected
+  ];
+
+  assert.equal(
+    reconcileReplyIndex(selected, 2, next),
+    1
+  );
+});
+
+test('removed selection falls back to the nearest valid index', () => {
+  const parent = cast(821);
+  const selected = reply(parent, 824);
+
+  const next = [
+    reply(parent, 822),
+    reply(parent, 823)
+  ];
+
+  assert.equal(
+    reconcileReplyIndex(selected, 2, next),
+    1
+  );
+
+  assert.equal(
+    reconcileReplyIndex(selected, 0, next),
+    0
+  );
+});
+
+test('reply selection binds network and author as well as hash', () => {
+  const parent = cast(831);
+  const selected = reply(parent, 832);
+
+  const next = [
+    { ...selected, network: 'farcaster' },
+    { ...selected, fid: 999 },
+    selected
+  ];
+
+  assert.equal(
+    reconcileReplyIndex(selected, 0, next),
+    2
+  );
+});
+
+test('normalized hash preserves selection across fresh objects', () => {
+  const parent = cast(841);
+  const selected = reply(parent, 842);
+
+  const next = [
+    reply(parent, 843),
+    {
+      ...selected,
+      hash: selected.hash.toUpperCase()
+    }
+  ];
+
+  assert.equal(
+    reconcileReplyIndex(selected, 0, next),
+    1
+  );
+});
+
+test('empty lists and missing selections remain bounded', () => {
+  const parent = cast(851);
+  const next = [reply(parent, 852)];
+
+  assert.equal(reconcileReplyIndex(undefined, 0, []), 0);
+  assert.equal(reconcileReplyIndex(undefined, 99, next), 0);
+  assert.equal(reconcileReplyIndex(undefined, -1, next), 0);
 });

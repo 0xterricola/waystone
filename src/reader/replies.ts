@@ -160,3 +160,31 @@ export function discoverReplies(cast: Cast): Promise<ReplyResult> {
   pending.set(key, request);
   return request;
 }
+
+
+/**
+ * Retain the selected reply across authoritative list
+ * replacements without treating its array index as identity.
+ */
+export function reconcileReplyIndex(
+  selected: Cast | undefined,
+  previousIndex: number,
+  next: readonly Cast[]
+): number {
+  if (next.length === 0) return 0;
+
+  if (selected) {
+    const identity = replyKey(selected);
+
+    const index = next.findIndex(
+      candidate => replyKey(candidate) === identity
+    );
+
+    if (index >= 0) return index;
+  }
+
+  return Math.max(
+    0,
+    Math.min(previousIndex, next.length - 1)
+  );
+}
