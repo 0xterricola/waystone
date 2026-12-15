@@ -108,6 +108,13 @@ const {
 
 const FID = '21024';
 
+const TARGET = Object.freeze({
+  fid: '4167',
+  hash: '0x' + 'ab'.repeat(20)
+});
+
+const MAINNET = 'FARCASTER_NETWORK_MAINNET';
+
 const SNAP = 'https://snap.farcaster.xyz:3381';
 const CRACKLE = 'https://crackle.farcaster.xyz:3381';
 const OP = 'https://mainnet.optimism.io';
@@ -238,7 +245,8 @@ async function verifyEnvelope(bytes) {
   return {
     message,
     publicKey: hex(signer),
-    hash: hex(digest)
+    hash: hex(digest),
+    signature: Buffer.from(signature).toString('base64')
   };
 }
 
@@ -267,6 +275,31 @@ async function fixture(t, options = {}) {
   };
 
   let currentSession = session;
+
+  const casts = new Map();
+  const reactions = new Map();
+  const relationships = new Map();
+  const removals = [];
+
+  const castId = (fid, hash) => `${fid}:${hash}`;
+
+  casts.set(castId(TARGET.fid, TARGET.hash), {
+    hash: TARGET.hash,
+    data: {
+      fid: Number(TARGET.fid),
+      type: 'MESSAGE_TYPE_CAST_ADD',
+      network: MAINNET
+    }
+  });
+
+  function missing(kind) {
+    return json({
+      error: `Failed to get ${kind}`,
+      error_detail:
+        'status: NotFound, message: "cast not found", ' +
+        'details: [], metadata: MetadataMap { headers: {} }'
+    }, 400);
+  }
 
   let approval;
   let approvalInput;
@@ -446,6 +479,71 @@ async function fixture(t, options = {}) {
       return json({ signer: registeredSigner });
     }
 
+    if (url.pathname === '/v1/castById') {
+      assert.equal(init.method, 'GET');
+
+      const id = castId(
+        url.searchParams.get('fid'),
+        url.searchParams.get('hash')
+      );
+
+      return casts.has(id)
+        ? json(casts.get(id))
+        : missing('cast');
+    }
+
+    if (url.pathname === '/v1/castsByFid') {
+      assert.equal(init.method, 'GET');
+      assert.equal(url.searchParams.get('fid'), FID);
+      assert.equal(url.searchParams.get('pageSize'), '10');
+      assert.equal(url.searchParams.get('reverse'), 'true');
+
+      return json({
+        messages: removals.slice(-10).reverse()
+      });
+    }
+
+    if (url.pathname === '/v1/reactionById') {
+      assert.equal(init.method, 'GET');
+      assert.equal(url.searchParams.get('fid'), FID);
+
+      const kind = url.searchParams.get('reaction_type');
+
+      assert.ok(['Like', 'Recast'].includes(kind));
+
+      const target = castId(
+        url.searchParams.get('target_fid'),
+        url.searchParams.get('target_hash')
+      );
+
+      const record = reactions.get(`${kind}:${target}`);
+
+      if (
+        options.splitPublishing &&
+        record &&
+        url.origin === CRACKLE
+      ) {
+        return missing('reaction');
+      }
+
+      return record
+        ? json(record)
+        : missing('reaction');
+    }
+
+    if (url.pathname === '/v1/linkById') {
+      assert.equal(init.method, 'GET');
+      assert.equal(url.searchParams.get('fid'), FID);
+      assert.equal(url.searchParams.get('link_type'), 'follow');
+
+      const target = url.searchParams.get('target_fid');
+      const record = relationships.get(target);
+
+      return record
+        ? json(record)
+        : missing('link');
+    }
+
     assert.equal(url.pathname, '/v1/submitMessage');
     assert.equal(url.origin, SNAP);
     assert.equal(init.method, 'POST');
@@ -463,7 +561,180 @@ async function fixture(t, options = {}) {
 
     assert.ok(timestamp > 0);
 
-    if (type === 16) {
+    if (type >= 1 && type <= 6) {
+      assert.ok(registeredSigner);
+      assert.equal(removed, false);
+      assert.equal(publicKey, registeredSigner.key);
+
+      const messageTypes = {
+        1: 'MESSAGE_TYPE_CAST_ADD',
+        2: 'MESSAGE_TYPE_CAST_REMOVE',
+        3: 'MESSAGE_TYPE_REACTION_ADD',
+        4: 'MESSAGE_TYPE_REACTION_REMOVE',
+        5: 'MESSAGE_TYPE_LINK_ADD',
+        6: 'MESSAGE_TYPE_LINK_REMOVE'
+      };
+
+      const record = {
+        hash: envelope.hash,
+        signer: publicKey,
+        signature: envelope.signature,
+        hashScheme: 'HASH_SCHEME_BLAKE3',
+        signatureScheme: 'SIGNATURE_SCHEME_ED25519',
+        data: {
+          type: messageTypes[type],
+          fid: Number(FID),
+          timestamp,
+          network: MAINNET
+        }
+      };
+
+      if (type === 1) {
+        assert.deepEqual(
+          [...message.keys()], [1, 2, 3, 4, 5]
+        );
+
+        const body = decodeFields(message.get(5));
+
+        assert.deepEqual(
+          [...body.keys()],
+          body.has(3) ? [3, 4] : [4]
+        );
+
+        const castBody = {
+          text: new TextDecoder().decode(body.get(4))
+        };
+
+        assert.ok(castBody.text.length > 0);
+
+        if (body.has(3)) {
+          const parent = decodeFields(body.get(3));
+
+          assert.deepEqual([...parent.keys()], [1, 2]);
+
+          const parentId = {
+            fid: Number(parent.get(1)),
+            hash: hex(parent.get(2))
+          };
+
+          assert.ok(casts.has(castId(
+            parentId.fid, parentId.hash
+          )));
+
+          castBody.parentCastId = parentId;
+        }
+
+        record.data.castAddBody = castBody;
+
+        casts.set(
+          castId(FID, envelope.hash), record
+        );
+      }
+
+      if (type === 2) {
+        assert.deepEqual(
+          [...message.keys()], [1, 2, 3, 4, 6]
+        );
+
+        const body = decodeFields(message.get(6));
+
+        assert.deepEqual([...body.keys()], [1]);
+
+        const targetHash = hex(body.get(1));
+
+        assert.equal(
+          casts.delete(castId(FID, targetHash)),
+          true
+        );
+
+        record.data.castRemoveBody = {
+          targetHash: Buffer.from(
+            body.get(1)
+          ).toString('base64')
+        };
+
+        removals.push(record);
+      }
+
+      if (type === 3 || type === 4) {
+        assert.deepEqual(
+          [...message.keys()], [1, 2, 3, 4, 7]
+        );
+
+        const body = decodeFields(message.get(7));
+
+        assert.deepEqual([...body.keys()], [1, 2]);
+
+        const kind = body.get(1);
+
+        assert.ok([1, 2].includes(kind));
+
+        const target = decodeFields(body.get(2));
+
+        assert.deepEqual([...target.keys()], [1, 2]);
+
+        const targetCastId = {
+          fid: Number(target.get(1)),
+          hash: hex(target.get(2))
+        };
+
+        const id = castId(
+          targetCastId.fid, targetCastId.hash
+        );
+
+        assert.ok(casts.has(id));
+
+        const name = kind === 1 ? 'Like' : 'Recast';
+        const key = `${name}:${id}`;
+
+        record.data.reactionBody = {
+          type: kind === 1
+            ? 'REACTION_TYPE_LIKE'
+            : 'REACTION_TYPE_RECAST',
+          targetCastId
+        };
+
+        if (type === 3) {
+          reactions.set(key, record);
+        } else {
+          assert.equal(reactions.delete(key), true);
+        }
+      }
+
+      if (type === 5 || type === 6) {
+        assert.deepEqual(
+          [...message.keys()], [1, 2, 3, 4, 14]
+        );
+
+        const body = decodeFields(message.get(14));
+
+        assert.deepEqual([...body.keys()], [1, 3]);
+
+        assert.equal(
+          new TextDecoder().decode(body.get(1)),
+          'follow'
+        );
+
+        const targetFid = String(body.get(3));
+
+        assert.notEqual(targetFid, FID);
+
+        record.data.linkBody = {
+          type: 'follow',
+          displayTimestamp: null,
+          targetFid: Number(targetFid)
+        };
+
+        if (type === 5) {
+          relationships.set(targetFid, record);
+        } else {
+          assert.equal(
+            relationships.delete(targetFid), true
+          );
+        }
+      }
+
+    } else if (type === 16) {
       assert.equal(registeredSigner, undefined);
       assert.ok(approval);
 
@@ -614,6 +885,10 @@ async function fixture(t, options = {}) {
     engine,
     calls,
     submissions,
+    casts,
+    reactions,
+    relationships,
+    removals,
 
     get approvals() { return approvals; },
     get removed() { return removed; },
@@ -805,5 +1080,218 @@ test('native signer disagreement prevents activation',
     f.restoreAgreement();
 
     await confirmRevoked(f);
+  }
+);
+
+
+// Publishing messages require strictly increasing
+// Farcaster timestamps. Keep the production clock.
+async function nextSecond() {
+  await new Promise(resolve =>
+    setTimeout(resolve, 1025 - Date.now() % 1000)
+  );
+}
+
+test('native authorization supports the complete publishing lifecycle',
+  async t => {
+    const f = await fixture(t);
+
+    await f.register();
+
+    assert.equal(f.engine.canPublish(), true);
+
+    const original = await f.engine.publishOriginalCast(
+      'Synthetic original cast', signal()
+    );
+
+    assert.equal(original.status, 'confirmed');
+
+    const ownTarget = {
+      fid: FID,
+      hash: original.messageHash
+    };
+
+    assert.equal(
+      f.casts.get(`${FID}:${ownTarget.hash}`)
+        .data.castAddBody.text,
+      'Synthetic original cast'
+    );
+
+    await nextSecond();
+
+    const reply = await f.engine.publishReply(
+      TARGET, 'Synthetic reply', signal()
+    );
+
+    assert.equal(reply.status, 'confirmed');
+
+    const replyBody = f.casts.get(
+      `${FID}:${reply.messageHash}`
+    ).data.castAddBody;
+
+    assert.equal(replyBody.text, 'Synthetic reply');
+
+    assert.deepEqual(replyBody.parentCastId, {
+      fid: Number(TARGET.fid),
+      hash: TARGET.hash
+    });
+
+    const likeKey =
+      `Like:${TARGET.fid}:${TARGET.hash}`;
+
+    const recastKey =
+      `Recast:${TARGET.fid}:${TARGET.hash}`;
+
+    await nextSecond();
+
+    await f.engine.setLike(TARGET, true, signal());
+
+    assert.ok(f.reactions.has(likeKey));
+    assert.equal(f.reactions.has(recastKey), false);
+
+    const beforeDuplicate = f.submissions.length;
+
+    await f.engine.setLike(TARGET, true, signal());
+
+    assert.equal(
+      f.submissions.length, beforeDuplicate
+    );
+
+    await nextSecond();
+
+    await f.engine.setLike(TARGET, false, signal());
+
+    assert.equal(f.reactions.has(likeKey), false);
+
+    await nextSecond();
+
+    await f.engine.setRecast(TARGET, true, signal());
+
+    assert.ok(f.reactions.has(recastKey));
+
+    await nextSecond();
+
+    await f.engine.setRecast(TARGET, false, signal());
+
+    assert.equal(f.reactions.size, 0);
+
+    await nextSecond();
+
+    await f.engine.setFollow(
+      TARGET.fid, true, signal()
+    );
+
+    assert.ok(f.relationships.has(TARGET.fid));
+
+    await nextSecond();
+
+    await f.engine.setFollow(
+      TARGET.fid, false, signal()
+    );
+
+    assert.equal(f.relationships.size, 0);
+
+    await nextSecond();
+
+    const removal = await f.engine.removeCast(
+      ownTarget, signal()
+    );
+
+    assert.equal(removal.status, 'confirmed');
+
+    assert.equal(
+      f.casts.has(`${FID}:${ownTarget.hash}`),
+      false
+    );
+
+    assert.equal(f.removals.length, 1);
+
+    assert.equal(
+      f.removals[0].hash, removal.messageHash
+    );
+
+    assert.equal(f.engine.canPublish(), true);
+
+    const revoked = await f.revoke();
+
+    assert.equal(revoked.status, 'absent');
+    assert.equal(f.engine.getState().phase, 'closed');
+    assert.equal(f.engine.canPublish(), false);
+
+    assert.deepEqual(
+      f.submissions.map(s => s.type),
+      [16, 1, 1, 3, 4, 3, 4, 5, 6, 2, 17]
+    );
+
+    assert.equal(
+      new Set(
+        f.submissions.map(s => s.publicKey)
+      ).size,
+      1
+    );
+
+    for (const path of [
+      '/v1/castById',
+      '/v1/castsByFid',
+      '/v1/reactionById',
+      '/v1/linkById',
+      '/v1/signer'
+    ]) {
+      for (const origin of [SNAP, CRACKLE]) {
+        assert.ok(f.calls.some(c =>
+          c.origin === origin &&
+          c.path === path &&
+          c.method === 'GET'
+        ));
+      }
+    }
+
+    await assert.rejects(
+      f.engine.publishOriginalCast(
+        'Must not publish after revocation', signal()
+      )
+    );
+
+    assert.equal(f.submissions.length, 11);
+  }
+);
+
+test('native publishing disagreement blocks writes and preserves recovery',
+  async t => {
+    const f = await fixture(t, {
+      splitPublishing: true
+    });
+
+    await f.register();
+
+    await assert.rejects(
+      f.engine.setLike(TARGET, true, signal())
+    );
+
+    assert.equal(f.engine.getState().phase, 'uncertain');
+    assert.equal(f.engine.canPublish(), false);
+
+    assert.deepEqual(
+      f.submissions.map(s => s.type),
+      [16, 3]
+    );
+
+    await assert.rejects(
+      f.engine.publishOriginalCast(
+        'Blocked during uncertainty', signal()
+      )
+    );
+
+    assert.equal(f.submissions.length, 2);
+
+    const revoked = await f.revoke();
+
+    assert.equal(revoked.status, 'absent');
+    assert.equal(f.engine.getState().phase, 'closed');
+
+    assert.deepEqual(
+      f.submissions.map(s => s.type),
+      [16, 3, 17]
+    );
   }
 );
