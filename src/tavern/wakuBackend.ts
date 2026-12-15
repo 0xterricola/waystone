@@ -30,12 +30,15 @@ export function createWakuBackend(
     async open(signal, receive, onConnectionLost) {
       signal.throwIfAborted();
 
+      console.info('[Tavern] SDK loading');
       const sdk = await loadSdk();
+      console.info('[Tavern] SDK loaded');
 
       signal.throwIfAborted();
 
       let node: LightNode | null = null;
       let active = false;
+      let stage = 'node creation';
       let startAttempted = false;
       let started = false;
       let subscriptionAttempted = false;
@@ -46,6 +49,7 @@ export function createWakuBackend(
         if (!active) return;
 
         active = false;
+        console.warn('[Tavern] Connection lost');
         onConnectionLost();
       }
 
@@ -108,6 +112,7 @@ export function createWakuBackend(
       }
 
       try {
+        console.info('[Tavern] Creating Waku node');
         node = await sdk.createLightNode({
           autoStart: false,
           defaultBootstrap: true,
@@ -124,18 +129,26 @@ export function createWakuBackend(
 
         signal.throwIfAborted();
 
+        stage = 'node startup';
+        console.info('[Tavern] Starting Waku node');
         startAttempted = true;
         await node.start();
         started = true;
+        console.info('[Tavern] Waku node started');
 
         signal.throwIfAborted();
 
+        stage = 'peer discovery';
+        console.info('[Tavern] Discovering LightPush and Filter peers');
         await node.waitForPeers([
           sdk.Protocols.LightPush,
           sdk.Protocols.Filter
         ], 15_000);
 
         signal.throwIfAborted();
+
+        console.info('[Tavern] Required peers discovered');
+        stage = 'routing configuration';
 
         const encoder = node.createEncoder({
           contentTopic: TAVERN_CONTENT_TOPIC,
@@ -155,6 +168,8 @@ export function createWakuBackend(
           throw new Error('Invalid Tavern routing');
         }
 
+        stage = 'Filter subscription';
+        console.info('[Tavern] Subscribing to Filter');
         subscriptionAttempted = true;
 
         const subscribed = await node.filter.subscribe(
@@ -180,6 +195,9 @@ export function createWakuBackend(
           throw new Error('Tavern subscription failed');
         }
 
+        console.info('[Tavern] Filter subscription accepted');
+        stage = 'connection validation';
+
         const connectedNode = node;
 
         node.events.addEventListener(
@@ -196,6 +214,7 @@ export function createWakuBackend(
         }
 
         active = true;
+        console.info('[Tavern] Transport ready');
 
         return Object.freeze({
           async send(
@@ -217,6 +236,8 @@ export function createWakuBackend(
               throw new Error('Tavern backend unavailable');
             }
 
+            console.info('[Tavern] LightPush submission');
+
             const result = await connectedNode.lightPush.send(
               encoder,
               {
@@ -230,6 +251,15 @@ export function createWakuBackend(
 
             sendSignal.throwIfAborted();
 
+            console.info(
+              '[Tavern] LightPush result:',
+              active &&
+              Array.isArray(result.successes) &&
+              result.successes.length > 0
+                ? 'accepted'
+                : 'unconfirmed'
+            );
+
             return active &&
               Array.isArray(result.successes) &&
               result.successes.length > 0
@@ -240,6 +270,12 @@ export function createWakuBackend(
           close
         });
       } catch (error) {
+        console.warn(
+          '[Tavern] Startup ended at:',
+          stage,
+          signal.aborted ? 'aborted' : 'failed'
+        );
+
         try {
           await close();
         } catch (cleanupError) {
