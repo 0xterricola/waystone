@@ -322,6 +322,162 @@ export function requireLikeAgreement(
   throw new Error('Conflicting reaction state');
 }
 
+export type FollowState =
+  | { readonly following: false }
+  | {
+      readonly following: true;
+      readonly hash: string;
+      readonly signer: string;
+      readonly timestamp: number;
+      readonly displayTimestamp: number | null;
+      readonly signature: string;
+    };
+
+function followFid(
+  value: unknown,
+  allowNumber = false
+): string {
+  if (allowNumber && typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error('Invalid relationship FID');
+    }
+
+    value = String(value);
+  }
+
+  if (typeof value !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/.test(value) ||
+      BigInt(value) > 18446744073709551615n) {
+    throw new Error('Invalid relationship FID');
+  }
+
+  return value;
+}
+
+function followRecord(
+  value: unknown
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' ||
+      Array.isArray(value)) {
+    throw new Error('Invalid relationship response');
+  }
+
+  return value as Record<string, unknown>;
+}
+
+function followHex(
+  value: unknown,
+  size: number
+): string {
+  if (typeof value !== 'string' ||
+      !new RegExp(
+        `^0x[0-9a-f]{${size * 2}}$`, 'i'
+      ).test(value)) {
+    throw new Error('Invalid relationship message bytes');
+  }
+
+  return value.toLowerCase();
+}
+
+function followTimestamp(
+  value: unknown,
+  allowZero = false
+): number {
+  if (typeof value !== 'number' ||
+      !Number.isInteger(value) ||
+      value < (allowZero ? 0 : 1) ||
+      value > 4294967295) {
+    throw new Error('Invalid relationship timestamp');
+  }
+
+  return value;
+}
+
+export function parseActiveFollow(
+  payload: unknown,
+  actor: string,
+  target: string
+): FollowState {
+  const account = followFid(actor);
+  const targetFid = followFid(target);
+
+  const message = followRecord(payload);
+  const data = followRecord(message.data);
+  const body = followRecord(data.linkBody);
+
+  if (
+    data.type !== 'MESSAGE_TYPE_LINK_ADD' ||
+    data.network !== 'FARCASTER_NETWORK_MAINNET' ||
+    followFid(data.fid, true) !== account ||
+    body.type !== 'follow' ||
+    followFid(body.targetFid, true) !== targetFid ||
+    message.hashScheme !== 'HASH_SCHEME_BLAKE3' ||
+    message.signatureScheme !== 'SIGNATURE_SCHEME_ED25519'
+  ) {
+    throw new Error('Relationship message mismatch');
+  }
+
+  const signature = message.signature;
+
+  // Canonical base64 representation of a 64-byte signature.
+  // This validates representation, not signature authenticity.
+  if (typeof signature !== 'string' ||
+      !/^[A-Za-z0-9+/]{85}[AQgw]==$/.test(signature)) {
+    throw new Error('Invalid relationship signature');
+  }
+
+  return Object.freeze({
+    following: true as const,
+    hash: followHex(message.hash, 20),
+    signer: followHex(message.signer, 32),
+    timestamp: followTimestamp(data.timestamp),
+    displayTimestamp: body.displayTimestamp == null
+      ? null
+      : followTimestamp(body.displayTimestamp, true),
+    signature
+  });
+}
+
+export function parseFollowAbsence(
+  payload: unknown
+): FollowState {
+  const response = followRecord(payload);
+
+  if (
+    Object.keys(response).length !== 2 ||
+    response.error !== 'Failed to get link' ||
+    response.error_detail !==
+      'status: NotFound, message: "cast not found", details: [], metadata: MetadataMap { headers: {} }'
+  ) {
+    throw new Error('Unrecognized relationship absence response');
+  }
+
+  return Object.freeze({ following: false as const });
+}
+
+export function requireFollowAgreement(
+  left: FollowState,
+  right: FollowState
+): FollowState {
+  if (!left.following && !right.following) {
+    return left;
+  }
+
+  if (
+    left.following &&
+    right.following &&
+    left.hash === right.hash &&
+    left.signer === right.signer &&
+    left.timestamp === right.timestamp &&
+    left.displayTimestamp === right.displayTimestamp &&
+    left.signature === right.signature
+  ) {
+    return left;
+  }
+
+  throw new Error('Conflicting relationship state');
+}
+
 export function createReactionStateApi(
   transport: typeof fetch = fetch
 ) {
@@ -329,7 +485,7 @@ export function createReactionStateApi(
     node: typeof NODES[number],
     path: string,
     signal: AbortSignal,
-    allowAbsent: boolean | 'cast' = false
+    allowAbsent: boolean | 'cast' | 'link' = false
   ): Promise<unknown> {
     signal.throwIfAborted();
 
@@ -348,7 +504,29 @@ export function createReactionStateApi(
       headers: { Accept: 'application/json' }
     });
 
-    if (allowAbsent && response.status === 400) {
+    if (allowAbsent === 'link') {
+      if (response.status === 400) {
+        const payload = await readRegistryResponse(
+          response, requestSignal
+        );
+
+        requestSignal.throwIfAborted();
+
+        parseFollowAbsence(payload);
+        return null;
+      }
+
+      if (response.status !== 200) {
+        void response.body?.cancel().catch(() => {});
+
+        throw new Error(
+          `Relationship lookup unavailable: HTTP ${response.status}`
+        );
+      }
+    }
+
+    if (allowAbsent && allowAbsent !== 'link' &&
+        response.status === 400) {
       const payload = object(
         await readRegistryResponse(
           response, requestSignal
@@ -597,6 +775,39 @@ export function createReactionStateApi(
     return requireLikeAgreement(left, right);
   }
 
+  async function getFollow(
+    actor: string,
+    target: string,
+    signal: AbortSignal
+  ): Promise<FollowState> {
+    signal.throwIfAborted();
+
+    const account = followFid(actor);
+    const targetFid = followFid(target);
+
+    const path =
+      `/v1/linkById?fid=${account}` +
+      `&target_fid=${targetFid}&link_type=follow`;
+
+    const [left, right] = await Promise.all(
+      NODES.map(async node => {
+        const payload = await read(
+          node, path, signal, 'link'
+        );
+
+        return payload === null
+          ? Object.freeze({ following: false as const })
+          : parseActiveFollow(
+              payload, account, targetFid
+            );
+      })
+    );
+
+    signal.throwIfAborted();
+
+    return requireFollowAgreement(left, right);
+  }
+
   function getLike(
     actor: string,
     target: ReactionTarget,
@@ -611,6 +822,7 @@ export function createReactionStateApi(
     confirmOriginalCast,
     confirmCastRemoval,
     getReaction,
-    getLike
+    getLike,
+    getFollow
   });
 }
