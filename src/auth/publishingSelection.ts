@@ -27,7 +27,11 @@ export type PublishingSelectionState<
       readonly reason: 'native-release-gates';
     }
   | {
-      readonly kind: 'connect' | 'reselect';
+      readonly kind: 'connect';
+      readonly network: IdentityNetwork;
+    }
+  | {
+      readonly kind: 'reselect';
       readonly network: IdentityNetwork;
     }
   | {

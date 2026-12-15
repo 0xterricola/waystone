@@ -44,6 +44,21 @@ import {
 } from './ui/ReactionPublishing';
 import type { HypersnapSession } from './auth/hypersnap';
 import type { FarcasterSession } from './auth/farcaster';
+
+import {
+  selectPublishingNetwork,
+  resolvePublishingSelection,
+  type PublishingSelection
+} from './auth/publishingSelection';
+
+import type {
+  IdentityNetwork as PublishingNetwork
+} from './auth/identity';
+
+import {
+  PublishingNetworkSelector,
+  shouldShowHypersnapPublishing
+} from './ui/PublishingNetworkSelector';
 import { useCallback as useAuthCallback } from 'react';
 
 import { CartridgeExchange } from './ui/CartridgeExchange';
@@ -1846,11 +1861,46 @@ function App() {
       emptyPlayerSessions<FarcasterSession | HypersnapSession>()
     );
 
-  const hypersnapAccount =
-    playerSessions.accounts.hypersnap;
+  const [publishingSelection, setPublishingSelection] =
+    useState<PublishingSelection<
+      FarcasterSession | HypersnapSession
+    > | null>(null);
 
+  const selectedPublishing =
+    resolvePublishingSelection(
+      publishingSelection,
+      playerSessions
+    );
+
+  function choosePublishingNetwork(
+    network: PublishingNetwork
+  ): void {
+    setPublishingSelection(previous => {
+      const current = resolvePublishingSelection(
+        previous, playerSessions
+      );
+
+      if (
+        (current.kind === 'ready' ||
+          current.kind === 'blocked') &&
+        current.network === network
+      ) {
+        return previous;
+      }
+
+      return selectPublishingNetwork(
+        playerSessions, network
+      );
+    });
+  }
+
+  // Keep the controller mounted even when its network
+  // is not selected. Recovery must survive selection
+  // changes, disconnects and expired sessions.
   const publishing = useReactionPublishing(
-    hypersnapAccount as HypersnapSession | undefined,
+    selectedPublishing.kind === 'ready'
+      ? selectedPublishing.session as HypersnapSession
+      : undefined,
     paused && playerOpen && !signingIn
   );
 
@@ -3263,9 +3313,20 @@ function App() {
                   authorized Hypersnap identity only.
                 </small>
 
-                <ReactionPublishingPanel
-                  publishing={publishing}
-                />
+                <>
+        <PublishingNetworkSelector
+          selection={selectedPublishing}
+          onSelect={choosePublishingNetwork}
+        />
+
+        {shouldShowHypersnapPublishing(
+          selectedPublishing,
+          publishing.phase,
+          publishing.busy
+        ) && (
+          <ReactionPublishingPanel publishing={publishing} />
+        )}
+      </>
 
                 <p>
                   Mode: {
