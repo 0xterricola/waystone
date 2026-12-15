@@ -28,6 +28,9 @@ import {
 } from '../protocol/keyMessage';
 
 import { nextSignerNonce } from './reactionSignerState';
+import {
+  encodeFollowMessageData
+} from '../protocol/linkMessage';
 import { signMessageEnvelope } from '../protocol/signedEnvelope';
 import {
   farcasterTimestamp,
@@ -737,6 +740,181 @@ export function createReactionRegistration(
     }
   }
 
+  async function setFollow(
+    targetFid: string,
+    following: boolean,
+    signal: AbortSignal
+  ) {
+    signal.throwIfAborted();
+
+    if (typeof following !== 'boolean') {
+      throw new Error('Invalid desired relationship state');
+    }
+
+    if (typeof targetFid !== 'string' ||
+        !/^[1-9][0-9]{0,19}$/.test(targetFid) ||
+        BigInt(targetFid) > 18446744073709551615n) {
+      throw new Error('Invalid relationship target FID');
+    }
+
+    if (reactionPending) {
+      throw new Error('Publishing operation already pending');
+    }
+
+    if (!canPublish()) {
+      throw new Error('Publishing authorization inactive');
+    }
+
+    const postingKey = key;
+    const session = boundSession;
+    const fid = registeredFid;
+    const nonce = registrationNonce;
+
+    if (!postingKey || !session ||
+        !fid || nonce === null) {
+      throw new Error('Missing active publishing credentials');
+    }
+
+    const generation = state.generation;
+    const target = targetFid;
+
+    const cancellation = new AbortController();
+
+    const operationSignal = AbortSignal.any([
+      signal,
+      cancellation.signal,
+      AbortSignal.timeout(120_000)
+    ]);
+
+    function guard(): number {
+      operationSignal.throwIfAborted();
+
+      if (
+        state.generation !== generation ||
+        key !== postingKey ||
+        !canPublish() ||
+        currentSession() !== session ||
+        session!.identity.fid !== fid
+      ) {
+        throw new Error(
+          'Publishing authorization changed or expired'
+        );
+      }
+
+      return clock();
+    }
+
+    reactionPending = true;
+    reactionController = cancellation;
+
+    let dispatched = false;
+
+    try {
+      guard();
+
+      const previous = await deps.reactions.getFollow(
+        fid, target, operationSignal
+      );
+
+      guard();
+
+      if (previous.following === following) {
+        return {
+          status: 'unchanged' as const,
+          following,
+          targetFid: target
+        };
+      }
+
+      await deps.signers.confirmSigner({
+        fid,
+        publicKey: postingKey.publicKey,
+        nonce
+      }, operationSignal);
+
+      const timestamp = farcasterTimestamp(guard());
+
+      if (
+        timestamp <= lastReactionTimestamp ||
+        (previous.following &&
+          timestamp <= previous.timestamp)
+      ) {
+        throw new Error('Follow timestamp conflict');
+      }
+
+      const envelope = await signMessageEnvelope(
+        encodeFollowMessageData({
+          fid,
+          targetFid: target,
+          operation: following ? 'add' : 'remove',
+          timestamp
+        }),
+        postingKey
+      );
+
+      guard();
+
+      lastReactionTimestamp = timestamp;
+      dispatched = true;
+
+      const submission = await deps.submission.submit(
+        envelope.bytes, operationSignal
+      );
+
+      guard();
+
+      if (submission.status === 'rejected') {
+        throw new Error('Follow submission rejected');
+      }
+
+      await deps.reconciliation.confirm(
+        readSignal => {
+          guard();
+
+          return deps.reactions.getFollow(
+            fid, target, readSignal
+          );
+        },
+        result => {
+          guard();
+
+          if (!following) {
+            return result.following === false;
+          }
+
+          return result.following &&
+            result.hash === envelope.hash &&
+            result.signer === postingKey.publicKey &&
+            result.timestamp === timestamp &&
+            result.displayTimestamp === null;
+        },
+        operationSignal
+      );
+
+      guard();
+
+      return {
+        status: 'confirmed' as const,
+        following,
+        targetFid: target,
+        messageHash: envelope.hash,
+        evidence: following
+          ? 'matching-active-follow' as const
+          : 'observed-follow-absence' as const
+      };
+    } catch (error) {
+      if (dispatched) {
+        advance({ type: 'fail', generation });
+        retainForRecovery();
+      }
+
+      throw error;
+    } finally {
+      reactionController = null;
+      reactionPending = false;
+    }
+  }
+
   function setLike(
     target: ReactionTarget,
     liked: boolean,
@@ -1064,6 +1242,7 @@ export function createReactionRegistration(
     revoke,
     setLike,
     setRecast,
+    setFollow,
     publishReply,
     publishOriginalCast,
     removeCast,

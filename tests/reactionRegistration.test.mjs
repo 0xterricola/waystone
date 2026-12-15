@@ -95,7 +95,9 @@ const { createReactionRegistration } = await import(
     '../protocol/reactionMessage':
       compile('../src/protocol/reactionMessage.ts'),
     '../protocol/replyMessage':
-      compile('../src/protocol/replyMessage.ts')
+      compile('../src/protocol/replyMessage.ts'),
+    '../protocol/linkMessage':
+      compile('../src/protocol/linkMessage.ts')
   })
 );
 
@@ -128,6 +130,10 @@ function fixture(options = {}) {
   let submittedReply;
   let submittedOriginal;
   let submittedRemoval;
+  let followReads = 0;
+  let submittedFollow;
+  const initialFollow = options.initialFollow ??
+    { following: false };
   let replyReads = 0;
 
   const session = {
@@ -229,6 +235,32 @@ function fixture(options = {}) {
           return this.getLike(fid, target);
         },
 
+        async getFollow(fid, target) {
+          followReads++;
+
+          assert.equal(fid, session.identity.fid);
+          assert.equal(
+            target,
+            options.expectedFollowTarget ?? '4167'
+          );
+
+          options.onFollowRead?.(followReads);
+
+          if (options.followReadFailure) {
+            throw new Error('Relationship state unavailable');
+          }
+
+          if (submittedFollow &&
+              !options.followUnconfirmed) {
+            return {
+              ...submittedFollow,
+              ...options.followConfirmationOverride
+            };
+          }
+
+          return initialFollow;
+        },
+
         async getLike(fid, target) {
           reactionReads++;
 
@@ -298,6 +330,10 @@ function fixture(options = {}) {
         async confirmSigner(expected) {
           confirmationReads++;
 
+          if (options.followSignerFailure && followReads > 0) {
+            throw new Error('Follow signer not confirmed');
+          }
+
           if (
             options.confirmationFailure ||
             confirmationReads <=
@@ -323,6 +359,60 @@ function fixture(options = {}) {
           const messageFields = decodeReactionFields(
             envelopeFields.get(1)
           );
+
+          if ([5, 6].includes(messageFields.get(1))) {
+            assert.deepEqual(
+              [...messageFields.keys()],
+              [1, 2, 3, 4, 14]
+            );
+
+            assert.equal(
+              String(messageFields.get(2)),
+              session.identity.fid
+            );
+
+            assert.equal(messageFields.get(4), 1);
+
+            const body = decodeReactionFields(
+              messageFields.get(14)
+            );
+
+            assert.deepEqual([...body.keys()], [1, 3]);
+
+            assert.equal(
+              new TextDecoder().decode(body.get(1)),
+              'follow'
+            );
+
+            assert.equal(
+              String(body.get(3)),
+              options.expectedFollowTarget ?? '4167'
+            );
+
+            const following = messageFields.get(1) === 5;
+
+            submittedFollow = following
+              ? {
+                  following: true,
+                  hash: '0x' + Buffer.from(
+                    envelopeFields.get(2)
+                  ).toString('hex'),
+                  signer: generatedKey.publicKey,
+                  timestamp: messageFields.get(3),
+                  displayTimestamp: null,
+                  signature: Buffer.from(
+                    envelopeFields.get(4)
+                  ).toString('base64')
+                }
+              : { following: false };
+
+            options.onFollowSubmit?.(submittedFollow);
+
+            return {
+              status: options.followSubmissionStatus ??
+                'accepted'
+            };
+          }
 
           if (messageFields.get(1) === 1) {
             const body = decodeReactionFields(
@@ -1837,4 +1927,418 @@ test('removal blocks same-second reply', async () => {
   );
 
   assert.equal(f.submissions, 2);
+});
+
+
+function executeFollow(
+  f,
+  following,
+  signal = new AbortController().signal,
+  target = '4167'
+) {
+  return f.registration.setFollow(
+    target, following, signal
+  );
+}
+
+function existingFollow() {
+  return {
+    following: true,
+    timestamp: Math.floor(NOW / 1000) - 1609459260,
+    hash: '0x' + 'cd'.repeat(20),
+    signer: '0x' + 'ef'.repeat(32),
+    displayTimestamp: null,
+    signature: Buffer.alloc(64).toString('base64')
+  };
+}
+
+test('follow confirms the exact submitted relationship', async () => {
+  let submitted;
+
+  const f = fixture({
+    onFollowSubmit: value => { submitted = value; }
+  });
+
+  await f.run();
+
+  const result = await executeFollow(f, true);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.following, true);
+  assert.equal(result.targetFid, '4167');
+  assert.equal(result.evidence, 'matching-active-follow');
+  assert.equal(result.messageHash, submitted.hash);
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('unfollow confirms observed relationship absence', async () => {
+  const f = fixture({
+    initialFollow: existingFollow()
+  });
+
+  await f.run();
+
+  const result = await executeFollow(f, false);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(result.following, false);
+  assert.equal(result.evidence, 'observed-follow-absence');
+  assert.equal(f.submissions, 2);
+});
+
+test('unchanged follow and unfollow states perform no writes', async () => {
+  for (const following of [true, false]) {
+    const f = fixture({
+      initialFollow: following
+        ? existingFollow()
+        : { following: false }
+    });
+
+    await f.run();
+
+    const result = await executeFollow(f, following);
+
+    assert.equal(result.status, 'unchanged');
+    assert.equal(result.following, following);
+    assert.equal(f.submissions, 1);
+  }
+});
+
+test('follow requires active publishing authorization', async () => {
+  const f = fixture();
+
+  await assert.rejects(
+    executeFollow(f, true),
+    /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 0);
+});
+
+test('invalid follow targets and desired states perform no writes', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  for (const target of [
+    '', '0', '01', '-1', '1e3',
+    '18446744073709551616',
+    4167, null, undefined
+  ]) {
+    await assert.rejects(
+      f.registration.setFollow(
+        target, true, new AbortController().signal
+      ),
+      /target FID/
+    );
+  }
+
+  for (const desired of [1, 'true', null, undefined]) {
+    await assert.rejects(
+      executeFollow(f, desired),
+      /desired relationship state/
+    );
+  }
+
+  assert.equal(f.submissions, 1);
+});
+
+test('native Hypersnap follow target is preserved', async () => {
+  const target = '4294967354';
+
+  const f = fixture({
+    expectedFollowTarget: target
+  });
+
+  await f.run();
+
+  const result = await executeFollow(
+    f, true, new AbortController().signal, target
+  );
+
+  assert.equal(result.targetFid, target);
+  assert.equal(f.submissions, 2);
+});
+
+test('relationship lookup failure prevents submission', async () => {
+  const f = fixture({
+    followReadFailure: true
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    executeFollow(f, true),
+    /Relationship state unavailable/
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('signer verification failure prevents follow submission', async () => {
+  const f = fixture({
+    followSignerFailure: true
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    executeFollow(f, true),
+    /Follow signer not confirmed/
+  );
+
+  assert.equal(f.submissions, 1);
+});
+
+test('unknown follow submission reconciles without resubmission', async () => {
+  const f = fixture({
+    followSubmissionStatus: 'unknown'
+  });
+
+  await f.run();
+
+  const result = await executeFollow(f, true);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(f.submissions, 2);
+});
+
+for (const [field, value] of [
+  ['hash', '0x' + 'ff'.repeat(20)],
+  ['signer', '0x' + 'ff'.repeat(32)],
+  ['timestamp', 1],
+  ['displayTimestamp', 1]
+]) {
+  test(`conflicting follow ${field} preserves uncertainty`, async () => {
+    const f = fixture({
+      followConfirmationOverride: {
+        [field]: value
+      }
+    });
+
+    await f.run();
+
+    await assert.rejects(executeFollow(f, true));
+
+    assert.equal(f.submissions, 2);
+    assert.equal(f.pollingDelays, 4);
+    assert.equal(f.registration.canPublish(), false);
+    assert.equal(
+      f.registration.getState().phase,
+      'uncertain'
+    );
+  });
+}
+
+test('unconfirmed unfollow cannot establish absence', async () => {
+  const f = fixture({
+    initialFollow: existingFollow(),
+    followUnconfirmed: true
+  });
+
+  await f.run();
+
+  await assert.rejects(executeFollow(f, false));
+
+  assert.equal(f.submissions, 2);
+  assert.equal(
+    f.registration.getState().phase,
+    'uncertain'
+  );
+
+  await assert.rejects(
+    f.setLike(true),
+    /authorization inactive/
+  );
+
+  assert.equal(f.submissions, 2);
+});
+
+test('rejected follow submission preserves uncertainty', async () => {
+  const f = fixture({
+    followSubmissionStatus: 'rejected'
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    executeFollow(f, true),
+    /Follow submission rejected/
+  );
+
+  assert.equal(f.submissions, 2);
+  assert.equal(
+    f.registration.getState().phase,
+    'uncertain'
+  );
+});
+
+test('follow shares the lock with casts reactions and revocation', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = executeFollow(f, true);
+
+  await assert.rejects(
+    executeFollow(f, false),
+    /already pending/
+  );
+
+  await assert.rejects(
+    f.setLike(true),
+    /already pending/
+  );
+
+  await assert.rejects(
+    f.publishReply('hello'),
+    /already pending/
+  );
+
+  await assert.rejects(
+    f.revoke(),
+    /still pending/
+  );
+
+  await pending;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('pending reaction blocks follow execution', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = f.setLike(true);
+
+  await assert.rejects(
+    executeFollow(f, true),
+    /already pending/
+  );
+
+  await pending;
+
+  assert.equal(f.submissions, 2);
+});
+
+test('follow shares the monotonic timestamp guard', async () => {
+  const f = fixture();
+
+  await f.run();
+  await executeFollow(f, true);
+
+  await assert.rejects(
+    f.setLike(true),
+    /timestamp conflict/
+  );
+
+  await assert.rejects(
+    executeFollow(f, false),
+    /timestamp conflict/
+  );
+
+  assert.equal(f.submissions, 2);
+
+  f.advance(1000);
+
+  const result = await executeFollow(f, false);
+
+  assert.equal(result.status, 'confirmed');
+  assert.equal(f.submissions, 3);
+});
+
+test('newer existing follow prevents stale removal', async () => {
+  const f = fixture({
+    initialFollow: {
+      ...existingFollow(),
+      timestamp: Math.floor(NOW / 1000) - 1609459200
+    }
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    executeFollow(f, false),
+    /timestamp conflict/
+  );
+
+  assert.equal(f.submissions, 1);
+});
+
+test('identity disconnect during relationship lookup blocks submission', async () => {
+  let f;
+
+  f = fixture({
+    onFollowRead: () => f.disconnect()
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    executeFollow(f, true),
+    /changed or expired/
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), false);
+});
+
+test('pre-aborted follow performs no writes', async () => {
+  const f = fixture();
+  const controller = new AbortController();
+
+  await f.run();
+
+  controller.abort();
+
+  await assert.rejects(
+    executeFollow(f, true, controller.signal)
+  );
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+});
+
+test('follow cancellation before dispatch permits subsequent revocation', async () => {
+  const f = fixture();
+
+  await f.run();
+
+  const pending = executeFollow(f, true);
+
+  assert.equal(f.registration.cancelReaction(), true);
+
+  await assert.rejects(pending);
+
+  assert.equal(f.submissions, 1);
+  assert.equal(f.registration.canPublish(), true);
+
+  const result = await f.revoke();
+
+  assert.equal(result.state.phase, 'closed');
+});
+
+test('follow cancellation after dispatch blocks publishing', async () => {
+  const controller = new AbortController();
+
+  const f = fixture({
+    onFollowSubmit: () => controller.abort()
+  });
+
+  await f.run();
+
+  await assert.rejects(
+    executeFollow(f, true, controller.signal)
+  );
+
+  assert.equal(f.submissions, 2);
+  assert.equal(f.registration.canPublish(), false);
+  assert.equal(f.key.disposed, false);
+  assert.equal(
+    f.registration.getState().phase,
+    'uncertain'
+  );
 });
