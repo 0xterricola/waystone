@@ -108,3 +108,45 @@ Do not advertise cryptographic cross-network isolation.
 
 Do not perform live cross-network replay experiments against
 real user accounts as part of automated regression.
+
+
+## Offline integration evidence
+
+At Waystone commit a8bffcc:
+
+- Full regression: 976 passed, zero failures.
+- Native state API: nine public read compatibility cases passed.
+- Real EIP-712 and Ed25519 signing exercised offline.
+- Registration and self-revocation exercised against simulated nodes.
+- All nine publishing operations exercised through the real factory.
+- Ambiguous outcomes reconciled without automatic resubmission.
+- Node disagreement blocks publishing and preserves recovery.
+- Concurrent Farcaster and Hypersnap authorizations remain independent,
+  including when the same FID and custody account are used.
+- Session replacement during approval prevents submission.
+
+These results establish application-level behavior, not live network
+admission or cryptographic cross-network replay protection.
+
+## Upstream browser transport contribution
+
+Snapchain PR #1151:
+
+https://github.com/farcasterxyz/snapchain/pull/1151
+
+The proposed change implements protobuf CORS preflight support.
+Local upstream HTTP regression passed 35 tests.
+
+Upstream acceptance, deployment and browser verification remain
+external release dependencies.
+
+## Controller integration boundary
+
+Controller-facing development may proceed offline.
+
+- Publishing network selection must be explicit.
+- Read-network selection must not implicitly change publishing authority.
+- Switching identity or network must invalidate pending approval.
+- Independent recovery and revocation must remain accessible.
+- Farcaster live publishing remains disabled until release gates pass.
+- No application-operated relay or backend is permitted.
