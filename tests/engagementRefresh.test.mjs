@@ -19,7 +19,8 @@ const { outputText } = ts.transpileModule(
 const {
   createEngagementRefresh,
   ENGAGEMENT_INITIAL_DELAY_MS: INITIAL,
-  ENGAGEMENT_REFRESH_MS: INTERVAL
+  ENGAGEMENT_REFRESH_MS: INTERVAL,
+  ENGAGEMENT_INVALIDATION_MS: INVALIDATION
 } = await import(
   'data:text/javascript;base64,' +
   Buffer.from(outputText).toString('base64')
@@ -359,6 +360,129 @@ test('stop cancels pending periodic refresh', async () => {
   f.refresh.stop();
 
   await f.clock.advance(INTERVAL * 3);
+
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.clock.pending(), 0);
+});
+
+
+test('invalidation replaces periodic timer and coalesces duplicates', async () => {
+  const f = fixture();
+
+  f.refresh.setActive(true);
+  await f.clock.advance(INITIAL);
+
+  f.refresh.invalidate();
+  f.refresh.invalidate();
+
+  await f.clock.advance(INVALIDATION - 1);
+
+  f.refresh.invalidate();
+
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.clock.pending(), 1);
+
+  await f.clock.advance(1);
+
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.clock.pending(), 1);
+
+  await f.clock.advance(INTERVAL);
+
+  assert.equal(f.requests.length, 3);
+
+  f.refresh.stop();
+});
+
+test('in-flight invalidation suppresses obsolete snapshot', async () => {
+  const first = deferred();
+  let calls = 0;
+
+  const f = fixture(() =>
+    ++calls === 1 ? first.promise : Promise.resolve(4)
+  );
+
+  f.refresh.setActive(true);
+  await f.clock.advance(INITIAL);
+
+  f.refresh.invalidate();
+  f.refresh.invalidate();
+
+  await f.clock.advance(INTERVAL);
+
+  assert.equal(f.requests.length, 1);
+
+  first.resolve(99);
+  await settle();
+
+  assert.deepEqual(f.results, []);
+
+  await f.clock.advance(INVALIDATION);
+
+  assert.equal(f.requests.length, 2);
+  assert.deepEqual(f.results, [4]);
+
+  f.refresh.stop();
+});
+
+test('invalidation supersedes an obsolete request failure', async () => {
+  const first = deferred();
+  let calls = 0;
+
+  const f = fixture(() =>
+    ++calls === 1 ? first.promise : Promise.resolve(2)
+  );
+
+  f.refresh.setActive(true);
+  await f.clock.advance(INITIAL);
+
+  f.refresh.invalidate();
+
+  first.reject(new Error('Obsolete failure'));
+  await settle();
+
+  assert.equal(f.errors(), 0);
+
+  await f.clock.advance(INVALIDATION);
+
+  assert.deepEqual(f.results, [2]);
+
+  f.refresh.stop();
+});
+
+test('hidden invalidation causes no background requests', async () => {
+  const f = fixture();
+
+  f.refresh.setActive(true);
+  await f.clock.advance(INITIAL);
+
+  f.refresh.setActive(false);
+  f.refresh.invalidate();
+
+  await f.clock.advance(INTERVAL * 2);
+
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.clock.pending(), 0);
+
+  f.refresh.setActive(true);
+  await f.clock.advance(0);
+
+  assert.equal(f.requests.length, 2);
+
+  f.refresh.stop();
+});
+
+test('stopping cancels scheduled invalidation', async () => {
+  const f = fixture();
+
+  f.refresh.setActive(true);
+  await f.clock.advance(INITIAL);
+
+  f.refresh.invalidate();
+  f.refresh.stop();
+  f.refresh.invalidate();
+
+  await f.clock.advance(INTERVAL * 2);
 
   assert.equal(f.requests.length, 1);
   assert.equal(f.clock.pending(), 0);

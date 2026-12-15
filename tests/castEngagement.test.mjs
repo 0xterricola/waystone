@@ -18,7 +18,9 @@ const { outputText } = ts.transpileModule(
 
 const {
   engagementKey,
-  parseCastEngagement
+  parseCastEngagement,
+  subscribeEngagementInvalidation,
+  invalidateCastEngagement
 } = await import(
   'data:text/javascript;base64,' +
   Buffer.from(outputText).toString('base64')
@@ -171,4 +173,112 @@ test('later snapshots replace rather than accumulate counts', () => {
   assert.equal(before.likes, 6);
   assert.equal(after.likes, 5);
   assert.equal(after.replies, 0);
+});
+
+
+test('invalidation normalizes publishing identity and hash', () => {
+  let calls = 0;
+
+  const unsubscribe = subscribeEngagementInvalidation(
+    target,
+    () => calls++
+  );
+
+  try {
+    invalidateCastEngagement({
+      fid: String(target.fid),
+      hash: target.hash.toUpperCase()
+    });
+
+    assert.equal(calls, 1);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('invalidation isolates author and hash', () => {
+  let calls = 0;
+
+  const unsubscribe = subscribeEngagementInvalidation(
+    target,
+    () => calls++
+  );
+
+  try {
+    invalidateCastEngagement({
+      ...target,
+      fid: 4167
+    });
+
+    invalidateCastEngagement({
+      ...target,
+      hash: '0x' + 'ff'.repeat(20)
+    });
+
+    invalidateCastEngagement({
+      ...target,
+      fid: '021024'
+    });
+
+    invalidateCastEngagement({
+      ...target,
+      fid: '9007199254740993'
+    });
+
+    assert.equal(calls, 0);
+  } finally {
+    unsubscribe();
+  }
+});
+
+test('unsubscription removes only the selected listener', () => {
+  let calls = 0;
+
+  const callback = () => calls++;
+
+  const first = subscribeEngagementInvalidation(
+    target, callback
+  );
+
+  const second = subscribeEngagementInvalidation(
+    target, callback
+  );
+
+  first();
+  first();
+
+  try {
+    invalidateCastEngagement(target);
+    assert.equal(calls, 1);
+  } finally {
+    second();
+  }
+
+  invalidateCastEngagement(target);
+  assert.equal(calls, 1);
+});
+
+test('subscriber failure cannot interrupt confirmed publishing', () => {
+  let calls = 0;
+
+  const first = subscribeEngagementInvalidation(
+    target,
+    () => { throw new Error('Subscriber failure'); }
+  );
+
+  const second = subscribeEngagementInvalidation(
+    target,
+    () => calls++
+  );
+
+  try {
+    assert.doesNotThrow(() =>
+      invalidateCastEngagement(target)
+    );
+
+    assert.equal(calls, 1);
+  } finally {
+    first();
+    second();
+  }
 });

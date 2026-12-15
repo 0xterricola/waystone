@@ -1,4 +1,7 @@
 import {
+  invalidateCastEngagement
+} from '../protocol/castEngagement';
+import {
   recordConfirmedCastRemoval
 } from '../protocol/firehose';
 import {
@@ -223,6 +226,10 @@ export function useReactionPublishing(
           : active.setRecast(snapshot, liked, signal)
       );
 
+      if (result.status !== 'unchanged') {
+        invalidateCastEngagement(snapshot);
+      }
+
       const label = kind === 'like' ? 'Like' : 'Recast';
 
       setMessage(
@@ -272,6 +279,7 @@ export function useReactionPublishing(
       await active.publishReply(snapshot, text, signal);
 
       confirmed = true;
+      invalidateCastEngagement(snapshot);
 
       setMessage('Reply confirmed on both nodes.');
     });
@@ -330,6 +338,7 @@ export function useReactionPublishing(
       );
 
       confirmed = true;
+      invalidateCastEngagement(result.target);
       setMessage('Cast deletion confirmed on both nodes.');
     });
 

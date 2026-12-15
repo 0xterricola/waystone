@@ -12,6 +12,7 @@ import {
 import {
   engagementKey,
   parseCastEngagement,
+  subscribeEngagementInvalidation,
   type CastEngagement as Counts
 } from '../protocol/castEngagement';
 
@@ -100,7 +101,13 @@ export function CastEngagement({ cast }: { cast: Cast }) {
 
     refreshRef.current = refresh;
 
+    const unsubscribe = subscribeEngagementInvalidation(
+      target,
+      () => refresh.invalidate()
+    );
+
     return () => {
+      unsubscribe();
       refresh.stop();
 
       if (refreshRef.current === refresh) {

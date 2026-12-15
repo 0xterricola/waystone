@@ -86,3 +86,96 @@ export function parseCastEngagement(
     replies: count(replies.count)
   });
 }
+
+
+type InvalidationTarget = {
+  readonly fid: unknown;
+  readonly hash: unknown;
+};
+
+type InvalidationListener = () => void;
+
+const invalidationListeners = new Map<
+  string,
+  Set<InvalidationListener>
+>();
+
+function invalidationKey(
+  target: InvalidationTarget
+): string | null {
+  let fid = target.fid;
+
+  if (typeof fid === 'string' &&
+      /^[1-9][0-9]*$/.test(fid)) {
+    fid = Number(fid);
+  }
+
+  if (typeof fid !== 'number' ||
+      typeof target.hash !== 'string') {
+    return null;
+  }
+
+  try {
+    return engagementKey({ fid, hash: target.hash });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Counts currently originate from Hypersnap regardless
+ * of the network through which a cast was discovered.
+ */
+export function subscribeEngagementInvalidation(
+  target: InvalidationTarget,
+  callback: InvalidationListener
+): () => void {
+  const key = invalidationKey(target);
+
+  if (!key) return () => {};
+
+  const listener = () => callback();
+
+  let listeners = invalidationListeners.get(key);
+
+  if (!listeners) {
+    listeners = new Set();
+    invalidationListeners.set(key, listeners);
+  }
+
+  listeners.add(listener);
+
+  return () => {
+    const current = invalidationListeners.get(key);
+
+    current?.delete(listener);
+
+    if (current?.size === 0) {
+      invalidationListeners.delete(key);
+    }
+  };
+}
+
+/**
+ * Read-side notifications must never change the outcome
+ * of an already confirmed publishing operation.
+ */
+export function invalidateCastEngagement(
+  target: InvalidationTarget
+): void {
+  const key = invalidationKey(target);
+
+  if (!key) return;
+
+  const listeners = invalidationListeners.get(key);
+
+  if (!listeners) return;
+
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      // Isolate read-side subscriber failures.
+    }
+  }
+}
