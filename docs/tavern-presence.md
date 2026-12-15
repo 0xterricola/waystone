@@ -471,3 +471,58 @@ credential caching, sequence tracking and departure
 tombstones remain subsequent work.
 
 No public network connectivity or broadcasts are enabled.
+
+## Verified player registry
+
+The registry consumes authenticated presence frames
+from the trusted receiver verification pipeline.
+
+Network-qualified FIDs identify players.
+Join identifiers distinguish individual visits.
+
+Multiple active visits for one identity appear as one
+player with an active session count.
+
+A valid heartbeat can introduce a previously unknown
+player without historical join retrieval.
+
+Each visit maintains a sequence high-water mark.
+
+Duplicate, reordered and timestamp-regressing statements
+cannot advance existing presence state.
+
+A valid departure creates a terminal tombstone for
+that visit, even when received before its join.
+
+A departed visit cannot return. Fresh authorization
+with a new join identifier is required.
+
+Presence expiration removes a visit from the visible
+roster without deleting its replay-protection state.
+A newer valid heartbeat may restore a timed-out visit.
+
+Replay state and departure tombstones remain until
+credential expiration.
+
+Capacity is bounded to 512 tracked sessions, including
+inactive records and tombstones.
+
+At capacity, new visits are rejected rather than
+evicting unexpired replay-protection state.
+
+Receiver time never moves backward within a registry
+instance, preventing clock rollback from reviving
+already expired credentials.
+
+Roster snapshots contain immutable minimal identity
+metadata, not credential proofs or wallet signatures.
+
+Closing the registry clears all local participant state.
+Replay protection is limited to the registry lifetime;
+no persistent tracking or global replay protection.
+
+This registry does not authenticate raw network data.
+Bounded verification concurrency, credential freshness
+and cache management belong to the receiver pipeline.
+
+No public network connectivity or broadcasts occur.
