@@ -13,9 +13,14 @@ import {
 
 import { identityId } from './identity';
 
-const NODES = Object.freeze([
+const HYPERSNAP_NODES = Object.freeze([
   'https://haatz.quilibrium.com',
   'https://hypersnap.imgnai.com'
+] as const);
+
+const FARCASTER_NODES = Object.freeze([
+  'https://snap.farcaster.xyz:3381',
+  'https://crackle.farcaster.xyz:3381'
 ] as const);
 
 const RPC = 'https://mainnet.optimism.io';
@@ -29,9 +34,13 @@ const ABI = parseAbi([
 
 const FIRST_NATIVE_FID = 4294967296n;
 
-export function createReactionCustodyVerifier(
-  transport: typeof fetch = fetch
+function createNetworkCustodyVerifier(
+  network: 'hypersnap' | 'farcaster',
+  transport: typeof fetch
 ) {
+  const nodes = network === 'farcaster'
+    ? FARCASTER_NODES
+    : HYPERSNAP_NODES;
   async function read(
     url: string,
     signal: AbortSignal,
@@ -123,7 +132,7 @@ export function createReactionCustodyVerifier(
       throw new Error('Invalid custody FID');
     }
 
-    identityId({ network: 'hypersnap', fid });
+    identityId({ network, fid });
 
     if (
       typeof address !== 'string' ||
@@ -136,9 +145,11 @@ export function createReactionCustodyVerifier(
     const custody = address.toLowerCase();
     const account = BigInt(fid);
 
-    const kind = account >= FIRST_NATIVE_FID
-      ? 'native'
-      : 'legacy';
+    const kind =
+      network === 'hypersnap' &&
+      account >= FIRST_NATIVE_FID
+        ? 'native'
+        : 'legacy';
 
     const requestSignal = AbortSignal.any([
       signal,
@@ -150,7 +161,7 @@ export function createReactionCustodyVerifier(
       : `/v1/onChainIdRegistryEventByAddress?address=${custody}`;
 
     const records = await Promise.all(
-      NODES.map(async node =>
+      nodes.map(async node =>
         parseCustodyRecord(
           kind,
           await read(node + path, requestSignal),
@@ -208,4 +219,20 @@ export function createReactionCustodyVerifier(
   }
 
   return Object.freeze({ verify });
+}
+
+export function createReactionCustodyVerifier(
+  transport: typeof fetch = fetch
+) {
+  return createNetworkCustodyVerifier(
+    'hypersnap', transport
+  );
+}
+
+export function createFarcasterCustodyVerifier(
+  transport: typeof fetch = fetch
+) {
+  return createNetworkCustodyVerifier(
+    'farcaster', transport
+  );
 }
