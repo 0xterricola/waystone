@@ -532,7 +532,8 @@ export function ReactionPublishingPanel({
         of your own casts, likes, unlikes, recasts and undo recast.
         Deletion authority applies to existing and newly published
         casts owned by this account.
-        Profile changes and follows are not permitted.
+        Following and unfollowing are permitted.
+        Profile changes are not permitted.
         Closing this page can prevent remote revocation.
       </small>
     </section>
