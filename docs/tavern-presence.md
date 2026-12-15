@@ -430,3 +430,44 @@ Wall-clock expiration is independently enforced before
 and after signing.
 
 No Waku connectivity or presence transmission occurs.
+
+## Presence wire envelope v1
+
+Canonical UTF-8 JSON array:
+
+    [
+      "waystone:tavern:frame",
+      1,
+      credentialArray,
+      signedPresenceArray
+    ]
+
+Credential and statement arrays are embedded directly,
+without escaped JSON strings or Base64 encoding.
+
+Maximum credential size: 12 KiB.
+Maximum statement size: 2 KiB.
+Maximum transport payload: 16 KiB.
+
+Join, heartbeat and departure carry their credential.
+Late-arriving participants can authenticate heartbeats
+without retrieving historical messages.
+
+Receivers validate canonical encoding, payload bounds,
+presence signatures and credential binding before
+performing network account-ownership verification.
+
+WebCrypto receives an explicitly owned byte buffer
+when calculating the credential digest.
+
+The authenticated boundary independently verifies
+the credential and rechecks signature validity,
+expiration and cancellation.
+
+Authentication alone does not prevent replay.
+
+Bounded verification concurrency, freshness-aware
+credential caching, sequence tracking and departure
+tombstones remain subsequent work.
+
+No public network connectivity or broadcasts are enabled.

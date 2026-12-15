@@ -27,7 +27,7 @@ export interface PresenceStatement {
   readonly kind: PresenceKind;
 }
 
-const MAX_STATEMENT_BYTES = 2048;
+export const MAX_STATEMENT_BYTES = 2048;
 const encoder = new TextEncoder();
 
 function hex(bytes: Uint8Array): string {
