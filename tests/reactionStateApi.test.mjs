@@ -33,7 +33,9 @@ const registry = compile(
   { './identity': identity }
 );
 
-const { createReactionStateApi , parseConfirmedOriginalCast, parseConfirmedCastRemoval
+const {
+  createFarcasterStateApi,
+  createReactionStateApi, parseConfirmedOriginalCast, parseConfirmedCastRemoval
 } = await import(
   compile('../src/protocol/reactionStateApi.ts', {
     '../auth/identity': identity,
@@ -878,3 +880,379 @@ test('A13 cancelled confirmation performs no requests', async () => {
 
   assert.equal(calls, 0);
 });
+
+
+const NATIVE_NODES = [
+  'https://snap.farcaster.xyz:3381',
+  'https://crackle.farcaster.xyz:3381'
+];
+
+function nativeFixture(handler) {
+  const calls = [];
+
+  const api = createFarcasterStateApi(
+    async (url, init) => {
+      const parsed = new URL(url);
+
+      calls.push({ url: parsed, init });
+
+      assert.ok(NATIVE_NODES.includes(parsed.origin));
+
+      return handler(parsed, init);
+    }
+  );
+
+  return { api, calls };
+}
+
+function nativeFollow() {
+  return {
+    hash: HASH,
+    signer: SIGNER,
+    signature: 'A'.repeat(86) + '==',
+    hashScheme: 'HASH_SCHEME_BLAKE3',
+    signatureScheme: 'SIGNATURE_SCHEME_ED25519',
+    data: {
+      fid: Number(ACTOR),
+      type: 'MESSAGE_TYPE_LINK_ADD',
+      network: NETWORK,
+      timestamp: 155429715,
+      linkBody: {
+        type: 'follow',
+        displayTimestamp: null,
+        targetFid: Number(TARGET.fid)
+      }
+    }
+  };
+}
+
+function nativeAbsent(kind) {
+  return {
+    ...missing,
+    error: `Failed to get ${kind}`
+  };
+}
+
+test('Farcaster reaction reads use only the native node pair',
+  async () => {
+    const f = nativeFixture(url =>
+      json(
+        url.pathname === '/v1/castById'
+          ? cast()
+          : reaction()
+      )
+    );
+
+    assert.deepEqual(
+      await f.api.getLike(ACTOR, TARGET, signal()),
+      {
+        liked: true,
+        hash: HASH,
+        signer: SIGNER,
+        timestamp: 155429715
+      }
+    );
+
+    assert.equal(f.calls.length, 4);
+
+    for (const path of [
+      '/v1/castById',
+      '/v1/reactionById'
+    ]) {
+      assert.deepEqual(
+        f.calls.filter(c => c.url.pathname === path)
+          .map(c => c.url.origin).sort(),
+        [...NATIVE_NODES].sort()
+      );
+    }
+
+    for (const { init } of f.calls) {
+      assert.equal(init.method, 'GET');
+      assert.equal(init.credentials, 'omit');
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.cache, 'no-store');
+      assert.equal(init.referrerPolicy, 'no-referrer');
+    }
+  }
+);
+
+test('Farcaster reaction absence requires exact error contract',
+  async () => {
+    const f = nativeFixture(url =>
+      url.pathname === '/v1/castById'
+        ? json(cast())
+        : json(nativeAbsent('reaction'), 400)
+    );
+
+    assert.deepEqual(
+      await f.api.getLike(ACTOR, TARGET, signal()),
+      { liked: false }
+    );
+
+    for (const malformed of [
+      { ...missing, extra: true },
+      {
+        ...missing,
+        error_detail: missing.error_detail + ' unexpected'
+      },
+      {
+        ...missing,
+        error: 'Failed to get cast'
+      },
+      {
+        error: 'Bad request'
+      }
+    ]) {
+      const bad = nativeFixture(url =>
+        url.pathname === '/v1/castById'
+          ? json(cast())
+          : json(malformed, 400)
+      );
+
+      await assert.rejects(
+        bad.api.getLike(ACTOR, TARGET, signal()),
+        /Unrecognized reaction absence/
+      );
+    }
+  }
+);
+
+test('Farcaster generic HTTP failures never establish absence',
+  async () => {
+    for (const status of [201, 401, 403, 404, 429, 500]) {
+      const f = nativeFixture(url =>
+        url.pathname === '/v1/castById'
+          ? json(cast())
+          : json(missing, status)
+      );
+
+      await assert.rejects(
+        f.api.getLike(ACTOR, TARGET, signal()),
+        /lookup unavailable/
+      );
+    }
+  }
+);
+
+test('Farcaster follow confirmation accepts native numeric FIDs',
+  async () => {
+    const f = nativeFixture(url => {
+      assert.equal(url.pathname, '/v1/linkById');
+      assert.equal(url.searchParams.get('fid'), ACTOR);
+      assert.equal(
+        url.searchParams.get('target_fid'), TARGET.fid
+      );
+      assert.equal(
+        url.searchParams.get('link_type'), 'follow'
+      );
+
+      return json(nativeFollow());
+    });
+
+    assert.deepEqual(
+      await f.api.getFollow(ACTOR, TARGET.fid, signal()),
+      {
+        following: true,
+        hash: HASH,
+        signer: SIGNER,
+        timestamp: 155429715,
+        displayTimestamp: null,
+        signature: 'A'.repeat(86) + '=='
+      }
+    );
+
+    assert.equal(f.calls.length, 2);
+  }
+);
+
+test('Farcaster follow absence requires agreement',
+  async () => {
+    const absent = nativeFixture(() =>
+      json(nativeAbsent('link'), 400)
+    );
+
+    assert.deepEqual(
+      await absent.api.getFollow(
+        ACTOR, TARGET.fid, signal()
+      ),
+      { following: false }
+    );
+
+    const conflict = nativeFixture(url =>
+      url.origin === NATIVE_NODES[0]
+        ? json(nativeFollow())
+        : json(nativeAbsent('link'), 400)
+    );
+
+    await assert.rejects(
+      conflict.api.getFollow(
+        ACTOR, TARGET.fid, signal()
+      ),
+      /Conflicting relationship state/
+    );
+  }
+);
+
+test('Farcaster original casts and replies require exact confirmation',
+  async () => {
+    const expected = {
+      fid: ACTOR,
+      hash: HASH,
+      signer: SIGNER,
+      timestamp: 155429715,
+      text: 'Synthetic offline cast'
+    };
+
+    const payload = {
+      hash: HASH,
+      signer: SIGNER,
+      hashScheme: 'HASH_SCHEME_BLAKE3',
+      signatureScheme: 'SIGNATURE_SCHEME_ED25519',
+      data: {
+        type: 'MESSAGE_TYPE_CAST_ADD',
+        network: NETWORK,
+        fid: Number(ACTOR),
+        timestamp: expected.timestamp,
+        castAddBody: {
+          text: expected.text
+        }
+      }
+    };
+
+    const original = nativeFixture(() => json(payload));
+
+    assert.equal(
+      await original.api.confirmOriginalCast(
+        expected, signal()
+      ),
+      true
+    );
+
+    const reply = nativeFixture(() =>
+      json({
+        ...payload,
+        data: {
+          ...payload.data,
+          castAddBody: {
+            text: expected.text,
+            parentCastId: {
+              fid: Number(TARGET.fid),
+              hash: TARGET.hash
+            }
+          }
+        }
+      })
+    );
+
+    assert.equal(
+      await reply.api.confirmReply(
+        { ...expected, parent: TARGET },
+        signal()
+      ),
+      true
+    );
+
+    assert.equal(original.calls.length, 2);
+    assert.equal(reply.calls.length, 2);
+
+    await assert.rejects(
+      original.api.confirmOriginalCast(
+        { ...expected, text: 'Wrong text' },
+        signal()
+      ),
+      /confirmation mismatch/
+    );
+  }
+);
+
+test('Farcaster deletion requires exact removal and target absence',
+  async () => {
+    const expected = {
+      fid: TARGET.fid,
+      hash: HASH,
+      signer: SIGNER,
+      timestamp: 155429715,
+      target: TARGET
+    };
+
+    const removal = {
+      hash: HASH,
+      signer: SIGNER,
+      hashScheme: 'HASH_SCHEME_BLAKE3',
+      signatureScheme: 'SIGNATURE_SCHEME_ED25519',
+      data: {
+        type: 'MESSAGE_TYPE_CAST_REMOVE',
+        network: NETWORK,
+        fid: Number(TARGET.fid),
+        timestamp: expected.timestamp,
+        castRemoveBody: {
+          targetHash: Buffer.from(
+            TARGET.hash.slice(2), 'hex'
+          ).toString('base64')
+        }
+      }
+    };
+
+    const f = nativeFixture(url =>
+      url.pathname === '/v1/castsByFid'
+        ? json({ messages: [removal] })
+        : json(nativeAbsent('cast'), 400)
+    );
+
+    assert.equal(
+      await f.api.confirmCastRemoval(expected, signal()),
+      true
+    );
+
+    assert.equal(f.calls.length, 4);
+
+    const missingRemoval = nativeFixture(url =>
+      url.pathname === '/v1/castsByFid'
+        ? json({ messages: [] })
+        : json(nativeAbsent('cast'), 400)
+    );
+
+    await assert.rejects(
+      missingRemoval.api.confirmCastRemoval(
+        expected, signal()
+      ),
+      /Exact removal message not found/
+    );
+
+    const stillPresent = nativeFixture(url =>
+      url.pathname === '/v1/castsByFid'
+        ? json({ messages: [removal] })
+        : json(cast())
+    );
+
+    await assert.rejects(
+      stillPresent.api.confirmCastRemoval(
+        expected, signal()
+      ),
+      /Removed cast remains available/
+    );
+  }
+);
+
+test('Farcaster cancellation performs no network reads',
+  async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    const f = nativeFixture(() => {
+      throw new Error('Unexpected network read');
+    });
+
+    await assert.rejects(
+      f.api.getLike(ACTOR, TARGET, controller.signal)
+    );
+
+    await assert.rejects(
+      f.api.getFollow(
+        ACTOR, TARGET.fid, controller.signal
+      )
+    );
+
+    assert.equal(f.calls.length, 0);
+  }
+);

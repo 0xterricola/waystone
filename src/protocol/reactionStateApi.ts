@@ -2,10 +2,22 @@ import { identityId } from '../auth/identity';
 import type { ReactionKind } from './reactionMessage';
 import { readRegistryResponse } from '../auth/hypersnapRegistry';
 
-const NODES = Object.freeze([
-  'https://haatz.quilibrium.com',
-  'https://hypersnap.imgnai.com'
-] as const);
+const NODE_PAIRS = Object.freeze({
+  hypersnap: Object.freeze([
+    'https://haatz.quilibrium.com',
+    'https://hypersnap.imgnai.com'
+  ] as const),
+
+  farcaster: Object.freeze([
+    'https://snap.farcaster.xyz:3381',
+    'https://crackle.farcaster.xyz:3381'
+  ] as const)
+});
+
+type StateNetwork = keyof typeof NODE_PAIRS;
+
+const NOT_FOUND_DETAIL =
+  'status: NotFound, message: "cast not found", details: [], metadata: MetadataMap { headers: {} }';
 
 export interface ReactionTarget {
   readonly fid: string;
@@ -478,11 +490,14 @@ export function requireFollowAgreement(
   throw new Error('Conflicting relationship state');
 }
 
-export function createReactionStateApi(
-  transport: typeof fetch = fetch
+function createNetworkStateApi(
+  network: StateNetwork,
+  transport: typeof fetch
 ) {
+  const nodes = NODE_PAIRS[network];
+
   async function read(
-    node: typeof NODES[number],
+    node: typeof nodes[number],
     path: string,
     signal: AbortSignal,
     allowAbsent: boolean | 'cast' | 'link' = false
@@ -542,9 +557,12 @@ export function createReactionStateApi(
             : 'Failed to get reaction'
         ) &&
         typeof payload.error_detail === 'string' &&
-        payload.error_detail.startsWith(
-          'status: NotFound, message: "cast not found",'
-        )
+        (network === 'farcaster'
+          ? Object.keys(payload).length === 2 &&
+            payload.error_detail === NOT_FOUND_DETAIL
+          : payload.error_detail.startsWith(
+              'status: NotFound, message: "cast not found",'
+            ))
       ) {
         return null;
       }
@@ -552,7 +570,8 @@ export function createReactionStateApi(
       throw new Error('Unrecognized reaction absence response');
     }
 
-    if (!response.ok) {
+    if (!response.ok ||
+        (network === 'farcaster' && response.status !== 200)) {
       void response.body?.cancel().catch(() => {});
 
       throw new Error(
@@ -582,7 +601,7 @@ export function createReactionStateApi(
       `&hash=${snapshot.hash}`;
 
     await Promise.all(
-      NODES.map(async node =>
+      nodes.map(async node =>
         parseReactionTarget(
           await read(node, path, signal),
           snapshot
@@ -620,7 +639,7 @@ export function createReactionStateApi(
       `&hash=${snapshot.hash}`;
 
     await Promise.all(
-      NODES.map(async node =>
+      nodes.map(async node =>
         parseConfirmedReply(
           await read(node, path, signal),
           snapshot
@@ -659,7 +678,7 @@ export function createReactionStateApi(
       `&hash=${snapshot.hash}`;
 
     await Promise.all(
-      NODES.map(async node =>
+      nodes.map(async node =>
         parseConfirmedOriginalCast(
           await read(node, path, signal),
           snapshot
@@ -701,7 +720,7 @@ export function createReactionStateApi(
       `&hash=${snapshot.target.hash}`;
 
     await Promise.all(
-      NODES.map(async node => {
+      nodes.map(async node => {
         const page = object(
           await read(node, historyPath, signal)
         );
@@ -757,7 +776,7 @@ export function createReactionStateApi(
       `&target_hash=${snapshot.hash}`;
 
     const [left, right] = await Promise.all(
-      NODES.map(async node => {
+      nodes.map(async node => {
         const payload = await read(
           node, path, signal, true
         );
@@ -790,7 +809,7 @@ export function createReactionStateApi(
       `&target_fid=${targetFid}&link_type=follow`;
 
     const [left, right] = await Promise.all(
-      NODES.map(async node => {
+      nodes.map(async node => {
         const payload = await read(
           node, path, signal, 'link'
         );
@@ -825,4 +844,17 @@ export function createReactionStateApi(
     getLike,
     getFollow
   });
+}
+
+
+export function createReactionStateApi(
+  transport: typeof fetch = fetch
+) {
+  return createNetworkStateApi('hypersnap', transport);
+}
+
+export function createFarcasterStateApi(
+  transport: typeof fetch = fetch
+) {
+  return createNetworkStateApi('farcaster', transport);
 }
