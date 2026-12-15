@@ -53,6 +53,26 @@ const compiled = await build({
       export {
         createSessionKey
       } from './src/auth/identity';
+
+      export {
+        createReactionRegistration
+      } from './src/auth/reactionRegistration';
+
+      export {
+        createReactionCustodyVerifier
+      } from './src/auth/reactionCustody';
+
+      export {
+        createReactionSignerApi
+      } from './src/auth/reactionSignerApi';
+
+      export {
+        createReactionSubmission
+      } from './src/protocol/reactionSubmission';
+
+      export {
+        createReactionStateApi
+      } from './src/protocol/reactionStateApi';
     `,
     resolveDir: process.cwd(),
     loader: 'ts'
@@ -99,7 +119,12 @@ const {
   createFarcasterRegistration,
   createReactionAuthorization,
   verifyReactionAuthorization,
-  createSessionKey
+  createSessionKey,
+  createReactionRegistration,
+  createReactionCustodyVerifier,
+  createReactionSignerApi,
+  createReactionSubmission,
+  createReactionStateApi
 } = await import(
   'data:text/javascript;base64,' +
   Buffer.from(compiled.outputFiles[0].text)
@@ -118,6 +143,9 @@ const MAINNET = 'FARCASTER_NETWORK_MAINNET';
 const SNAP = 'https://snap.farcaster.xyz:3381';
 const CRACKLE = 'https://crackle.farcaster.xyz:3381';
 const OP = 'https://mainnet.optimism.io';
+
+const HAATZ = 'https://haatz.quilibrium.com';
+const IMGNAI = 'https://hypersnap.imgnai.com';
 
 const REGISTRY =
   '0x00000000Fc6c5F01Fc30151999387Bb99A9f489b';
@@ -251,8 +279,18 @@ async function verifyEnvelope(bytes) {
 }
 
 async function fixture(t, options = {}) {
-  // Fresh synthetic custody account; never exported or logged.
-  const owner = privateKeyToAccount(generatePrivateKey());
+  const network = options.network ?? 'farcaster';
+
+  assert.ok(['farcaster', 'hypersnap'].includes(network));
+
+  const [primary, secondary] = network === 'farcaster'
+    ? [SNAP, CRACKLE]
+    : [HAATZ, IMGNAI];
+
+  // Shared custody is permitted in isolation tests.
+  // Synthetic private keys are never exported or logged.
+  const owner = options.owner ??
+    privateKeyToAccount(generatePrivateKey());
 
   const custody = owner.address.toLowerCase();
   const sessionKey = await createSessionKey();
@@ -273,6 +311,17 @@ async function fixture(t, options = {}) {
       signature: '0x' + 'ab'.repeat(65)
     }
   };
+
+  if (network === 'hypersnap') {
+    session.identity.network = 'hypersnap';
+
+    session.proof = {
+      network: 'hypersnap',
+      fid: FID,
+      address: custody,
+      expiresAt: session.expiresAt
+    };
+  }
 
   let currentSession = session;
 
@@ -336,7 +385,7 @@ async function fixture(t, options = {}) {
     const url = new URL(input);
 
     assert.ok(
-      [SNAP, CRACKLE, OP].includes(url.origin),
+      [primary, secondary, OP].includes(url.origin),
       'Unexpected network destination'
     );
 
@@ -420,7 +469,9 @@ async function fixture(t, options = {}) {
 
       assert.ok(
         String(input).includes(
-          '&requesterFids[0]=' + FID
+          (network === 'farcaster'
+            ? '&requesterFids[0]='
+            : '&requester_fids[0]=') + FID
         )
       );
 
@@ -457,7 +508,7 @@ async function fixture(t, options = {}) {
       );
 
       if (removed) {
-        if (url.origin === CRACKLE && removalLag > 0) {
+        if (url.origin === secondary && removalLag > 0) {
           removalLag--;
           return json({ signer: registeredSigner });
         }
@@ -465,7 +516,7 @@ async function fixture(t, options = {}) {
         return absentSigner();
       }
 
-      if (url.origin === CRACKLE) {
+      if (url.origin === secondary) {
         if (splitRegistration) {
           return absentSigner();
         }
@@ -521,7 +572,7 @@ async function fixture(t, options = {}) {
       if (
         options.splitPublishing &&
         record &&
-        url.origin === CRACKLE
+        url.origin === secondary
       ) {
         return missing('reaction');
       }
@@ -545,7 +596,7 @@ async function fixture(t, options = {}) {
     }
 
     assert.equal(url.pathname, '/v1/submitMessage');
-    assert.equal(url.origin, SNAP);
+    assert.equal(url.origin, primary);
     assert.equal(init.method, 'POST');
 
     assert.equal(
@@ -842,11 +893,7 @@ async function fixture(t, options = {}) {
     }
   }
 
-  const engine = createFarcasterRegistration(
-    () => currentSession,
-    session,
-    custody,
-    {
+  const injected = {
       transport,
 
       async approve(input, approvalSignal) {
@@ -876,10 +923,39 @@ async function fixture(t, options = {}) {
           input.timestamp
         );
 
+        if (options.switchNetworkDuringApproval) {
+          currentSession = {
+            ...session,
+            identity: {
+              ...session.identity,
+              network: network === 'farcaster'
+                ? 'hypersnap'
+                : 'farcaster'
+            }
+          };
+        }
+
         return approval;
       }
-    }
-  );
+  };
+
+  const engine = network === 'farcaster'
+    ? createFarcasterRegistration(
+        () => currentSession,
+        session,
+        custody,
+        injected
+      )
+    : createReactionRegistration(
+        () => currentSession,
+        {
+          custody: createReactionCustodyVerifier(transport),
+          signers: createReactionSignerApi(transport),
+          submission: createReactionSubmission(transport),
+          reactions: createReactionStateApi(transport),
+          approve: injected.approve
+        }
+      );
 
   return {
     engine,
@@ -1293,5 +1369,117 @@ test('native publishing disagreement blocks writes and preserves recovery',
       f.submissions.map(s => s.type),
       [16, 3, 17]
     );
+  }
+);
+
+
+test('Farcaster and Hypersnap authorization lifecycles remain isolated',
+  async t => {
+    // Deliberately use the same FID and custody account.
+    // Network isolation must not depend on different owners.
+    const owner = privateKeyToAccount(generatePrivateKey());
+
+    const farcaster = await fixture(t, {
+      network: 'farcaster',
+      owner
+    });
+
+    const hypersnap = await fixture(t, {
+      network: 'hypersnap',
+      owner
+    });
+
+    await Promise.all([
+      farcaster.register(),
+      hypersnap.register()
+    ]);
+
+    assert.equal(farcaster.engine.canPublish(), true);
+    assert.equal(hypersnap.engine.canPublish(), true);
+
+    assert.notEqual(
+      farcaster.submissions[0].publicKey,
+      hypersnap.submissions[0].publicKey
+    );
+
+    // Closing one authorization cannot alter the other.
+    await confirmRevoked(farcaster);
+
+    assert.equal(farcaster.engine.canPublish(), false);
+    assert.equal(hypersnap.engine.canPublish(), true);
+
+    assert.deepEqual(
+      hypersnap.submissions.map(s => s.type),
+      [16]
+    );
+
+    await assert.rejects(
+      farcaster.engine.publishOriginalCast(
+        'Revoked Farcaster authorization', signal()
+      )
+    );
+
+    const published =
+      await hypersnap.engine.publishOriginalCast(
+        'Independent Hypersnap authorization',
+        signal()
+      );
+
+    assert.equal(published.status, 'confirmed');
+
+    assert.equal(farcaster.submissions.length, 2);
+
+    await hypersnap.revoke();
+
+    assert.equal(hypersnap.engine.canPublish(), false);
+    assert.equal(hypersnap.engine.getState().phase, 'closed');
+
+    assert.deepEqual(
+      hypersnap.submissions.map(s => s.type),
+      [16, 1, 17]
+    );
+
+    for (const [fixture, primary, secondary] of [
+      [farcaster, SNAP, CRACKLE],
+      [hypersnap, HAATZ, IMGNAI]
+    ]) {
+      assert.deepEqual(
+        new Set(fixture.calls.map(c => c.origin)),
+        new Set([primary, secondary, OP])
+      );
+
+      const writes = fixture.calls.filter(c =>
+        c.path === '/v1/submitMessage'
+      );
+
+      assert.equal(
+        writes.length, fixture.submissions.length
+      );
+
+      assert.ok(writes.every(c =>
+        c.origin === primary && c.method === 'POST'
+      ));
+    }
+  }
+);
+
+test('network replacement during Farcaster approval prevents dispatch',
+  async t => {
+    const f = await fixture(t, {
+      switchNetworkDuringApproval: true
+    });
+
+    await assert.rejects(
+      f.register(),
+      /Farcaster.*(changed|expired)/
+    );
+
+    assert.equal(f.approvals, 1);
+    assert.equal(f.engine.canPublish(), false);
+    assert.equal(f.submissions.length, 0);
+
+    assert.ok(f.calls.every(c =>
+      [SNAP, CRACKLE, OP].includes(c.origin)
+    ));
   }
 );
