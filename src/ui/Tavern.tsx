@@ -117,6 +117,7 @@ export default function Tavern({
   const [error, setError] = useState('');
 
   const currentAccounts = useRef(accounts);
+  const root = useRef<HTMLElement>(null);
   const mounted = useRef(false);
   const visitRef = useRef<Visit | null>(null);
   const returning = useRef(false);
@@ -152,6 +153,27 @@ export default function Tavern({
       }
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const container = root.current;
+    if (!container) return;
+
+    const target = stage !== 'lobby'
+      ? container.querySelector<HTMLElement>(
+          '[data-tavern-back]'
+        )
+      : selected
+        ? container.querySelector<HTMLElement>(
+            '[data-tavern-focus="primary"]'
+          )
+        : container.querySelector<HTMLElement>(
+            '.tavern-identities button:not(:disabled)'
+          ) ?? container.querySelector<HTMLElement>(
+            '[data-tavern-back]'
+          );
+
+    target?.focus({ preventScroll: true });
+  }, [stage, selected]);
 
   useLayoutEffect(() => {
     currentAccounts.current = accounts;
@@ -447,6 +469,7 @@ export default function Tavern({
 
   return (
     <section
+      ref={root}
       className="tavern-screen"
       aria-label="The Tavern"
     >
@@ -534,6 +557,7 @@ export default function Tavern({
 
               {selected === 'farcaster' ? (
                 <button
+                  data-tavern-focus="primary"
                   onClick={() => void begin('farcaster')}
                 >
                   Authorize and enter via QR
@@ -541,6 +565,7 @@ export default function Tavern({
               ) : (
                 <>
                   <button
+                    data-tavern-focus="primary"
                     onClick={() => void begin('walletconnect')}
                   >
                     Authorize and enter via WalletConnect

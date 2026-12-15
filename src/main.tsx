@@ -3020,7 +3020,14 @@ function App() {
       ) : tavernOpen ? (
         <Tavern
           accounts={playerSessions.accounts}
-          onReturn={() => setTavernOpen(false)}
+          onReturn={() => {
+            setTavernOpen(false);
+            requestAnimationFrame(() => {
+              document.querySelector<HTMLButtonElement>(
+                '[data-atlas-tavern]'
+              )?.focus();
+            });
+          }}
           authorizeWalletConnect={async (request, onUri) => {
             const { authorizeTavernWithWalletConnect } =
               await import('./auth/walletConnect');
@@ -3236,6 +3243,9 @@ function App() {
 
             <button
               className="atlas-cartridge"
+              data-atlas-tavern={
+                tavernSelected ? '' : undefined
+              }
               onClick={enterAtlasSelection}
             >
               <CartridgeArt
