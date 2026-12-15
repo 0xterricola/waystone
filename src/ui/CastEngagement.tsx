@@ -15,6 +15,11 @@ import {
   type CastEngagement as Counts
 } from '../protocol/castEngagement';
 
+import {
+  createEngagementRefresh,
+  type EngagementRefresh
+} from '../protocol/engagementRefresh';
+
 interface CountState {
   key: string;
   status: 'loading' | 'ready' | 'unavailable' | 'stale';
@@ -24,6 +29,7 @@ interface CountState {
 export function CastEngagement({ cast }: { cast: Cast }) {
   const key = `${cast.network}:${engagementKey(cast)}`;
   const element = useRef<HTMLDivElement>(null);
+  const refreshRef = useRef<EngagementRefresh | null>(null);
 
   const [visible, setVisible] = useState(false);
 
@@ -53,41 +59,32 @@ export function CastEngagement({ cast }: { cast: Cast }) {
   }, []);
 
   useEffect(() => {
-    if (!visible) return;
-
-    const controller = new AbortController();
-
     const target = Object.freeze({
       fid: cast.fid,
-      hash: cast.hash.toLowerCase()
+      hash: '0x' + cast.hash.replace(/^0x/i, '').toLowerCase()
     });
 
-    setState(previous => ({
-      key,
-      status: 'loading',
-      counts: previous.key === key ? previous.counts : null
-    }));
-
-    // Avoid requests for casts passed rapidly during navigation.
-    const timer = window.setTimeout(async () => {
-      try {
+    const refresh = createEngagementRefresh({
+      async read(signal) {
         const payload = await getCastCountPayload(
           target.hash,
-          controller.signal
+          signal
         );
 
-        const counts = parseCastEngagement(payload, target);
+        signal.throwIfAborted();
 
-        controller.signal.throwIfAborted();
+        return parseCastEngagement(payload, target);
+      },
 
+      onResult(counts) {
         setState({
           key,
           status: counts ? 'ready' : 'unavailable',
           counts
         });
-      } catch {
-        if (controller.signal.aborted) return;
+      },
 
+      onError() {
         setState(previous => {
           const counts = previous.key === key
             ? previous.counts : null;
@@ -99,11 +96,36 @@ export function CastEngagement({ cast }: { cast: Cast }) {
           };
         });
       }
-    }, 350);
+    });
+
+    refreshRef.current = refresh;
 
     return () => {
-      window.clearTimeout(timer);
-      controller.abort();
+      refresh.stop();
+
+      if (refreshRef.current === refresh) {
+        refreshRef.current = null;
+      }
+    };
+  }, [key]);
+
+  useEffect(() => {
+    const refresh = refreshRef.current;
+
+    if (!refresh) return;
+
+    const update = () => {
+      refresh.setActive(
+        visible && document.visibilityState === 'visible'
+      );
+    };
+
+    update();
+
+    document.addEventListener('visibilitychange', update);
+
+    return () => {
+      document.removeEventListener('visibilitychange', update);
     };
   }, [key, visible]);
 
