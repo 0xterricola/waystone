@@ -310,3 +310,41 @@ consent and account freshness checks remain outstanding.
 
 No Farcaster authorization request or public message
 is submitted by this checkpoint.
+
+## Hypersnap credential issuance
+
+Authorization requires explicit public-disclosure consent
+and an explicitly selected, unexpired Hypersnap session.
+
+The issuer resolves wallet custody before requesting
+approval, creates a fresh non-exportable P-256 key,
+and requests only a dedicated personal_sign authorization.
+
+The returned wallet signature and custody ownership
+are independently verified before accepting the
+credential. The connected wallet is checked again.
+
+Credential expiration is bounded by both the Tavern
+credential lifetime and selected session expiration.
+
+Cancellation, rejection, ownership changes, account
+changes and stale selection prevent successful issuance.
+
+The caller supplies a live authorization-context guard.
+UI integration must invalidate this guard on session
+replacement, identity changes, departure or dismissal.
+
+Authorization material remains in memory. Credential
+bytes are returned as defensive copies.
+
+No Waku connection, transaction submission, social
+publishing, persistence or automatic broadcast occurs.
+
+Wallet operations may remain pending after cancellation;
+late results cannot complete a cancelled authorization.
+
+The caller owns the returned authorization lifetime.
+A dedicated disposal and signing lifecycle follows.
+
+Tests use synthetic wallets and registry responses
+with real EIP-191 and P-256 signatures.
