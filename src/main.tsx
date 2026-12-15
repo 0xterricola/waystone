@@ -2204,6 +2204,18 @@ function App() {
   const [catalog] = useState(getExchangeCatalog);
 
   const [tavernOpen, setTavernOpen] = useState(false);
+  const tavernReturnFocus = useRef(false);
+
+  useLayoutEffect(() => {
+    if (tavernOpen || !tavernReturnFocus.current) return;
+
+    tavernReturnFocus.current = false;
+
+    document.querySelector<HTMLButtonElement>(
+      '[data-atlas-tavern]'
+    )?.focus({ preventScroll: true });
+  }, [tavernOpen]);
+
   const exchangeSelected = selection === library.length + 1;
   const tavernSelected = selection === library.length + 2;
   const offeredCartridge = catalog[exchangeIndex];
@@ -3021,12 +3033,8 @@ function App() {
         <Tavern
           accounts={playerSessions.accounts}
           onReturn={() => {
+            tavernReturnFocus.current = true;
             setTavernOpen(false);
-            requestAnimationFrame(() => {
-              document.querySelector<HTMLButtonElement>(
-                '[data-atlas-tavern]'
-              )?.focus();
-            });
           }}
           authorizeWalletConnect={async (request, onUri) => {
             const { authorizeTavernWithWalletConnect } =
