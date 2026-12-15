@@ -1,0 +1,124 @@
+.tavern-screen {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 16px;
+  min-width: 0;
+  color: var(--ws-text);
+  font-family: var(--ws-font-ui);
+}
+
+.tavern-heading {
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface-raised);
+}
+
+.tavern-heading > span,
+.tavern-controls {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--ws-text-muted);
+}
+
+.tavern-screen h2,
+.tavern-screen h3,
+.tavern-screen p {
+  margin: 0;
+}
+
+.tavern-screen h3 {
+  font-size: 14px;
+}
+
+.tavern-screen p,
+.tavern-screen small {
+  line-height: 1.5;
+}
+
+.tavern-identities {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tavern-identities button,
+.tavern-connection {
+  display: grid;
+  gap: 6px;
+}
+
+.tavern-screen button {
+  padding: 10px;
+  min-height: 36px;
+  border: 1px solid var(--ws-border);
+  color: var(--ws-text);
+  background: var(--ws-surface);
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.tavern-screen button[aria-pressed="true"] {
+  border-color: var(--ws-primary);
+  color: var(--ws-primary);
+  background: var(--ws-surface-raised);
+}
+
+.tavern-screen button:disabled {
+  opacity: .5;
+}
+
+.tavern-screen button:focus,
+.tavern-screen a:focus {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 3px;
+}
+
+.tavern-consent,
+.tavern-approval,
+.tavern-connection {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+}
+
+.tavern-approval img {
+  display: block;
+  width: min(100%, 240px);
+  height: auto;
+  margin-inline: auto;
+}
+
+.tavern-screen a {
+  color: var(--ws-primary);
+}
+
+.tavern-roster {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tavern-roster li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface);
+}
+
+.tavern-roster small,
+.tavern-connection small {
+  color: var(--ws-text-muted);
+}
+
+.tavern-error {
+  color: var(--ws-error);
+}
