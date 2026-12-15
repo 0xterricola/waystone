@@ -1,3 +1,4 @@
+import { castRemovalKey } from '../protocol/castRemoval';
 import { getReplies, type Cast } from '../protocol/api';
 
 const MAX_ENTRIES = 128;
@@ -16,6 +17,59 @@ interface Entry {
 
 const cache = new Map<string, Entry>();
 const pending = new Map<string, Promise<ReplyResult>>();
+
+const listeners = new Map<string, Set<() => void>>();
+
+export function subscribeReplyInvalidation(
+  cast: Cast,
+  callback: () => void
+): () => void {
+  const key = replyKey(cast);
+  const listener = () => callback();
+
+  let current = listeners.get(key);
+
+  if (!current) {
+    current = new Set();
+    listeners.set(key, current);
+  }
+
+  current.add(listener);
+
+  return () => {
+    const registered = listeners.get(key);
+    registered?.delete(listener);
+
+    if (registered?.size === 0) {
+      listeners.delete(key);
+    }
+  };
+}
+
+/**
+ * Confirmed Hypersnap writes invalidate only Hypersnap
+ * reply discovery. Farcaster has an independent graph.
+ */
+export function invalidateHypersnapReplies(
+  target: { readonly fid: unknown; readonly hash: unknown }
+): void {
+  const identity = castRemovalKey(target.fid, target.hash);
+
+  if (!identity) return;
+
+  const key = `hypersnap:${identity}`;
+
+  cache.delete(key);
+  pending.delete(key);
+
+  for (const listener of [...(listeners.get(key) ?? [])]) {
+    try {
+      listener();
+    } catch {
+      // Read-side failures cannot undo confirmed writes.
+    }
+  }
+}
 
 export function replyKey(cast: Cast): string {
   return `${cast.network}:${cast.fid}:${cast.hash.toLowerCase()}`;
@@ -47,11 +101,17 @@ export function discoverReplies(cast: Cast): Promise<ReplyResult> {
   const existing = pending.get(key);
   if (existing) return existing;
 
-  const request = getReplies(
+  const request: Promise<ReplyResult> = getReplies(
     cast.network,
     { fid: cast.fid, hash: cast.hash },
     PAGE_SIZE
   ).then(items => {
+    // An invalidated request must never restore an old cache.
+    // Existing consumers instead join fresh discovery.
+    if (pending.get(key) !== request) {
+      return discoverReplies(cast);
+    }
+
     const unique = new Map<string, Cast>();
 
     for (const item of items) {
@@ -84,8 +144,17 @@ export function discoverReplies(cast: Cast): Promise<ReplyResult> {
     }
 
     return result;
+  }, error => {
+    if (pending.get(key) !== request) {
+      return discoverReplies(cast);
+    }
+
+    throw error;
   }).finally(() => {
-    pending.delete(key);
+    // Do not remove a newer request for the same target.
+    if (pending.get(key) === request) {
+      pending.delete(key);
+    }
   });
 
   pending.set(key, request);

@@ -1,3 +1,9 @@
+import {
+  invalidateCastEngagement
+} from './protocol/castEngagement';
+import {
+  invalidateHypersnapReplies
+} from './reader/replies';
 import { CastEngagement } from './ui/CastEngagement';
 import {
   createDeletionDraft,
@@ -360,6 +366,11 @@ function Reader({
       );
 
       if (confirmed) {
+        if (snapshot.parent) {
+          invalidateCastEngagement(snapshot.parent);
+          invalidateHypersnapReplies(snapshot.parent);
+        }
+
         setDeletionDraft(null);
         setInteractionOpen(false);
         reactionTarget.current = null;

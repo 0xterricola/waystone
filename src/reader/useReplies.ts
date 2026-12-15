@@ -4,6 +4,7 @@ import {
   cachedReplies,
   discoverReplies,
   replyKey,
+  subscribeReplyInvalidation,
   type ReplyResult
 } from './replies';
 
@@ -23,31 +24,50 @@ export function useReplies(cast: Cast | undefined) {
   useEffect(() => {
     if (!cast) return;
 
+    const target = cast;
     let active = true;
-    const cached = cachedReplies(cast);
+    let generation = 0;
+    let timer: number | undefined;
 
-    if (cached) {
-      setState({ key, status: 'ready', result: cached });
-      return;
+    function load(delay: number) {
+      const current = ++generation;
+
+      window.clearTimeout(timer);
+
+      const cached = cachedReplies(target);
+
+      if (cached) {
+        setState({ key, status: 'ready', result: cached });
+        return;
+      }
+
+      setState({ key, status: 'loading' });
+
+      timer = window.setTimeout(() => {
+        discoverReplies(target).then(result => {
+          if (active && generation === current) {
+            setState({ key, status: 'ready', result });
+          }
+        }).catch(() => {
+          if (active && generation === current) {
+            setState({ key, status: 'error' });
+          }
+        });
+      }, delay);
     }
 
-    setState({ key, status: 'loading' });
+    const unsubscribe = subscribeReplyInvalidation(
+      target,
+      () => load(750)
+    );
 
-    const timer = window.setTimeout(() => {
-      discoverReplies(cast).then(result => {
-        if (active) {
-          setState({ key, status: 'ready', result });
-        }
-      }).catch(() => {
-        if (active) {
-          setState({ key, status: 'error' });
-        }
-      });
-    }, 350);
+    load(350);
 
     return () => {
       active = false;
+      generation++;
       window.clearTimeout(timer);
+      unsubscribe();
     };
   }, [key]);
 

@@ -1,4 +1,7 @@
 import {
+  invalidateHypersnapReplies
+} from '../reader/replies';
+import {
   invalidateCastEngagement
 } from '../protocol/castEngagement';
 import {
@@ -280,6 +283,7 @@ export function useReactionPublishing(
 
       confirmed = true;
       invalidateCastEngagement(snapshot);
+      invalidateHypersnapReplies(snapshot);
 
       setMessage('Reply confirmed on both nodes.');
     });
