@@ -413,6 +413,15 @@ export function ReactionPublishingPanel({
       </p>
 
       {available && !busy && (
+        <small>
+          Authorize casts, cast deletion, reactions and links
+          for your Hypersnap account. Waystone uses link
+          permissions for following and unfollowing.
+          Local authorization expires after one hour.
+        </small>
+      )}
+
+      {available && !busy && (
         <button
           className="pause-item"
           disabled={!connected}

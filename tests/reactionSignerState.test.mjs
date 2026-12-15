@@ -45,7 +45,9 @@ const signer = {
     'MESSAGE_TYPE_CAST_ADD',
     'MESSAGE_TYPE_CAST_REMOVE',
     'MESSAGE_TYPE_REACTION_ADD',
-    'MESSAGE_TYPE_REACTION_REMOVE'
+    'MESSAGE_TYPE_REACTION_REMOVE',
+    'MESSAGE_TYPE_LINK_ADD',
+    'MESSAGE_TYPE_LINK_REMOVE'
   ],
   ttl: 3600,
   addedAt: NOW - 120,
@@ -257,7 +259,27 @@ test('exact publishing scopes are accepted in any order', () => {
       'MESSAGE_TYPE_REACTION_REMOVE',
       'MESSAGE_TYPE_CAST_REMOVE',
       'MESSAGE_TYPE_CAST_ADD',
-      'MESSAGE_TYPE_REACTION_ADD'
+      'MESSAGE_TYPE_REACTION_ADD',
+      'MESSAGE_TYPE_LINK_REMOVE',
+      'MESSAGE_TYPE_LINK_ADD'
     ]
   }));
+});
+
+
+test('legacy A13 scopes and same-cardinality substitutions are rejected', () => {
+  const exact = [...signer.scopes];
+
+  for (const scopes of [
+    exact.slice(0, 4),
+    [...exact.slice(0, 5), exact[0]],
+    [...exact.slice(0, 5), 'MESSAGE_TYPE_LINK_COMPACT_STATE'],
+    [...exact.slice(0, 5), 'MESSAGE_TYPE_KEY_ADD'],
+    [...exact.slice(0, 5), 'MESSAGE_TYPE_USER_DATA_ADD']
+  ]) {
+    assert.throws(
+      () => parse({ scopes }),
+      /scopes/
+    );
+  }
 });

@@ -148,7 +148,7 @@ export function encodeReactionKeyAdd(
     ...uint(5, nonce),
     ...bytes(6, metadata),
     ...uint(7, 1n),
-    ...bytes(9, Uint8Array.of(1, 2, 3, 4)),
+    ...bytes(9, Uint8Array.of(1, 2, 3, 4, 5, 6)),
     ...uint(10, 3600n)
   ]);
 

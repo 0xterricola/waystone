@@ -68,7 +68,9 @@ const signer = {
     'MESSAGE_TYPE_CAST_ADD',
     'MESSAGE_TYPE_CAST_REMOVE',
     'MESSAGE_TYPE_REACTION_ADD',
-    'MESSAGE_TYPE_REACTION_REMOVE'
+    'MESSAGE_TYPE_REACTION_REMOVE',
+    'MESSAGE_TYPE_LINK_ADD',
+    'MESSAGE_TYPE_LINK_REMOVE'
   ],
   ttl: 3600,
   addedAt: now - 120,
@@ -219,7 +221,7 @@ test('broader scopes from either node are rejected', async () => {
         ...signer,
         scopes: url.includes('haatz')
           ? signer.scopes
-          : [...signer.scopes, 'MESSAGE_TYPE_LINK_ADD']
+          : [...signer.scopes, 'MESSAGE_TYPE_LINK_COMPACT_STATE']
       }
     })
   );
@@ -413,7 +415,7 @@ test('cancelled absence verification cannot succeed', async () => {
 });
 
 
-test('legacy publishing scopes cannot activate A13 signer', async () => {
+test('incomplete publishing scopes cannot activate A14 signer', async () => {
   const api = createReactionSignerApi(async url =>
     json({
       signer: {
@@ -431,4 +433,25 @@ test('legacy publishing scopes cannot activate A13 signer', async () => {
     api.confirmSigner(expected, signal()),
     /scopes/
   );
+});
+
+
+test('legacy A13 signer on either node cannot activate A14 publishing', async () => {
+  for (const legacyNode of ['haatz', 'imgnai']) {
+    const api = createReactionSignerApi(async url =>
+      json({
+        signer: {
+          ...signer,
+          scopes: url.includes(legacyNode)
+            ? signer.scopes.slice(0, 4)
+            : signer.scopes
+        }
+      })
+    );
+
+    await assert.rejects(
+      api.confirmSigner(expected, signal()),
+      /scopes/
+    );
+  }
 });

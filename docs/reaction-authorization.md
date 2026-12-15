@@ -158,3 +158,50 @@ LINK_ADD, LINK_REMOVE and profile modification remain excluded.
 Memory-only key storage, the absolute one-hour local limit,
 remote TTL, shared operation lock and revocation requirements
 remain unchanged.
+
+
+## A14: Follow and unfollow authorization
+
+New publishing signers request exactly these message scopes:
+
+- CAST_ADD (1)
+- CAST_REMOVE (2)
+- REACTION_ADD (3)
+- REACTION_REMOVE (4)
+- LINK_ADD (5)
+- LINK_REMOVE (6)
+
+This supersedes the A13 four-scope authorization.
+
+The protocol grants link-add and link-remove message
+authority. It does not restrict that authority specifically
+to the follow relationship type. Waystone's application
+encoder restricts link publishing to follow/unfollow.
+
+LINK_COMPACT_STATE, profile modifications, verification
+changes, storage lending and signer-management authority
+remain excluded from delegated publishing scopes.
+
+A fresh Ed25519 key and explicit wallet approval are
+required. A13 signatures cannot authorize A14 scopes.
+Existing signers are never modified or silently upgraded.
+
+Typed-data approval, packed protobuf scopes and remote
+signer confirmation must agree on the exact scope set.
+Missing, duplicate and additional scopes are rejected.
+
+The existing absolute one-hour local lifetime, sliding
+3600-second remote TTL, memory-only custody and shared
+publishing lock remain unchanged.
+
+Self-revocation encoding and explicit dual-node signer
+absence confirmation remain unchanged.
+
+The active relationship endpoint exposes LINK_ADD records,
+not LINK_REMOVE inclusion. Unfollow state reconciliation
+must distinguish observed relationship absence from
+confirmation of an exact removal message.
+
+Upstream scope admissibility and enforcement were reviewed
+at revision 5d5cd8213cb272a58908ac2967768ac9b30706b4.
+Live follow/unfollow publishing acceptance remains pending.

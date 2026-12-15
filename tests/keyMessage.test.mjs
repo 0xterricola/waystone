@@ -103,7 +103,7 @@ test('registration uses exact protocol fields', () => {
   assert.equal(body.get(5), 7n);
   assert.equal(body.get(6).length, 288);
   assert.equal(body.get(7), 1n);
-  assert.deepEqual([...body.get(9)], [1, 2, 3, 4]);
+  assert.deepEqual([...body.get(9)], [1, 2, 3, 4, 5, 6]);
   assert.equal(body.get(10), 3600n);
 });
 
@@ -250,13 +250,34 @@ test('caller cannot broaden registration scopes or TTL', () => {
   const fields = decode(
     encodeReactionKeyAdd({
       ...input,
-      scopes: [1, 2, 3, 4, 5, 6],
+      scopes: [1, 2, 3, 4, 5, 6, 11, 14, 16],
       ttl: 7776000
     })
   );
 
   const body = decode(fields.get(19));
 
-  assert.deepEqual([...body.get(9)], [1, 2, 3, 4]);
+  assert.deepEqual([...body.get(9)], [1, 2, 3, 4, 5, 6]);
   assert.equal(body.get(10), 3600n);
+});
+
+
+test('caller cannot downgrade or replace fixed registration scopes', () => {
+  const expected = encodeReactionKeyAdd(input);
+
+  for (const scopes of [
+    [],
+    [1, 2, 3, 4],
+    [5, 6],
+    [16, 17],
+    null
+  ]) {
+    assert.deepEqual(
+      encodeReactionKeyAdd({
+        ...input,
+        scopes
+      }),
+      expected
+    );
+  }
 });

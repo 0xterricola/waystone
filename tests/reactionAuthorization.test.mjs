@@ -53,7 +53,7 @@ async function signatures(value = input, signer = owner) {
 test('authorization requests exact reaction scopes', () => {
   const auth = createReactionAuthorization(input);
 
-  assert.deepEqual(auth.keyAdd.message.scopes, [1, 2, 3, 4]);
+  assert.deepEqual(auth.keyAdd.message.scopes, [1, 2, 3, 4, 5, 6]);
   assert.equal(auth.keyAdd.message.ttl, 3600);
   assert.equal(auth.keyAdd.message.keyType, 1);
 });
@@ -215,4 +215,59 @@ test('malformed signatures are rejected', async () => {
     ),
     /signature format/
   );
+});
+
+
+test('legacy four-scope custody signature cannot authorize six scopes', async () => {
+  const { privateKeyToAccount } = await import('viem/accounts');
+
+  // Public deterministic test key. Never used for live signing.
+  const account = privateKeyToAccount(
+    '0x' + '0'.repeat(63) + '1'
+  );
+
+  const fixture = {
+    ...input,
+    custody: account.address
+  };
+
+  const auth = createReactionAuthorization(fixture);
+
+  const legacy = {
+    ...auth.keyAdd,
+    message: {
+      ...auth.keyAdd.message,
+      scopes: [1, 2, 3, 4]
+    }
+  };
+
+  const [requestSignature, legacySignature] =
+    await Promise.all([
+      account.signTypedData(auth.request),
+      account.signTypedData(legacy)
+    ]);
+
+  await assert.rejects(
+    verifyReactionAuthorization(
+      fixture,
+      requestSignature,
+      legacySignature,
+      fixture.timestamp + 1
+    ),
+    /custody mismatch/
+  );
+
+  const currentSignature = await account.signTypedData(
+    auth.keyAdd
+  );
+
+  const verified = await verifyReactionAuthorization(
+    fixture,
+    requestSignature,
+    currentSignature,
+    fixture.timestamp + 1
+  );
+
+  assert.equal(verified.nonce, auth.nonce);
+  assert.equal(verified.deadline, auth.deadline);
 });
