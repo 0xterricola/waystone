@@ -196,3 +196,46 @@ Presence expiration does not guarantee immediate
 remote disappearance after local departure.
 
 No statement transmission is enabled at this checkpoint.
+
+## Tavern credentials v1
+
+Credentials are independent of login proofs and
+delegated publishing authorization.
+
+Canonical UTF-8 JSON array:
+
+    [
+      domain, version, audience, contentTopic,
+      network, fid, publicKey, joinId,
+      issuedAt, expiresAt, proof, signature
+    ]
+
+Domain: waystone:tavern:credential
+
+- Maximum credential lifetime: 30 minutes.
+- Maximum encoded credential size: 12 KiB.
+- Fresh P-256 key per Tavern authorization.
+- Join identifier derived from the key's random challenge.
+- Hypersnap proof: normalized wallet address.
+- Farcaster proof: dedicated signed SIWF message.
+- SHA-256 digest of canonical credential bytes.
+- Independent account ownership verification required.
+
+Authenticated presence must match the verified network,
+FID, public key, join identifier and credential digest.
+
+Statements cannot predate or outlive their credential.
+Expiration and cancellation are checked after asynchronous
+verification. Credential bytes are snapshotted before
+asynchronous processing.
+
+Public credential disclosure requires explicit consent.
+Verified credential records exclude raw proof material.
+
+Native account verification and credential issuance
+remain separate checkpoints.
+
+Tests use real P-256 signatures and synthetic trusted
+account-verifier fixtures, not live account verification.
+
+No credential or presence broadcasting is enabled.
