@@ -1,3 +1,4 @@
+import { invalidateHypersnapProfileCards } from '../protocol/api';
 import {
   invalidateHypersnapReplies
 } from '../reader/replies';
@@ -283,6 +284,13 @@ export function useReactionPublishing(
         const result = await active.setFollow(
           targetFid, following, signal
         );
+
+        if (result.status === 'confirmed') {
+          invalidateHypersnapProfileCards(
+            expectedActor,
+            result.targetFid
+          );
+        }
 
         setMessage(
           result.status === 'unchanged'

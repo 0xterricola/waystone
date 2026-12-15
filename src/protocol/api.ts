@@ -1,3 +1,4 @@
+import { createProfileCardCache } from './profileCardCache';
 export type Network = 'farcaster' | 'hypersnap';
 
 // Public Hypersnap nodes; the one in use can be switched in About (saved in this browser).
@@ -411,26 +412,60 @@ export interface ProfileCard {
   followers: number | null;
   following: number | null;
 }
-const cards = new Map<number, Promise<ProfileCard | null>>();
-/** Bio and follower counts for the hover card (Hypersnap's v2 API; null if it doesn't know them). */
-export function getProfileCard(fid: number): Promise<ProfileCard | null> {
-  if (!cards.has(fid))
-    cards.set(
-      fid,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      get<{ users?: any[] }>('hypersnap', `/v2/farcaster/user/bulk?fids=${fid}`)
-        .then((d) => {
-          const u = d.users?.find(
-            user => asId(user?.fid) === fid
-          );
-          if (!u) return null;
-          const n = (v: unknown) => (Number.isSafeInteger(v) && (v as number) >= 0
-            ? (v as number) : null);
-          return { bio: typeof u.profile?.bio?.text === 'string' ? u.profile.bio.text.slice(0, 400) : '', followers: n(u.follower_count), following: n(u.following_count) };
-        })
-        .catch(() => null),
+const cards = createProfileCardCache<ProfileCard>(
+  async fid => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const d = await get<{ users?: any[] }>(
+      'hypersnap',
+      `/v2/farcaster/user/bulk?fids=${fid}`
     );
-  return cards.get(fid)!;
+
+    if (!Array.isArray(d.users)) return null;
+
+    const matches = d.users.filter(
+      user => asId(user?.fid) === fid
+    );
+
+    if (matches.length !== 1) return null;
+
+    const u = matches[0];
+
+    const n = (value: unknown): number | null =>
+      typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      value >= 0
+        ? value
+        : null;
+
+    return Object.freeze({
+      bio: typeof u.profile?.bio?.text === 'string'
+        ? u.profile.bio.text.slice(0, 400)
+        : '',
+      followers: n(u.follower_count),
+      following: n(u.following_count)
+    });
+  }
+);
+
+/** Expiring profile statistics from the Hypersnap v2 API. */
+export function getProfileCard(
+  fid: number
+): Promise<ProfileCard | null> {
+  return cards.read(fid);
+}
+
+export function subscribeProfileCardInvalidation(
+  fid: number,
+  callback: () => void
+): () => void {
+  return cards.subscribe(fid, callback);
+}
+
+export function invalidateHypersnapProfileCards(
+  actor: string,
+  target: string
+): void {
+  cards.invalidate(actor, target);
 }
 
 /** Who quoted a cast (accounts only), from Hypersnap's v2 API. */

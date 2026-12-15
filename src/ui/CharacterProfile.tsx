@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   getProfile,
   getProfileCard,
+  subscribeProfileCardInvalidation,
   type Cast,
   type Profile,
   type ProfileCard
 } from '../protocol/api';
 import { Portrait } from './Portrait';
+import {
+  createEngagementRefresh
+} from '../protocol/engagementRefresh';
 
 export function CharacterProfile({
   cast,
@@ -20,40 +24,99 @@ export function CharacterProfile({
   const [profile, setProfile] = useState<Profile>();
   const [card, setCard] = useState<ProfileCard | null>(null);
   const [loading, setLoading] = useState(true);
+  const [cardStatus, setCardStatus] = useState<
+    'loading' | 'ready' | 'unavailable'
+  >('loading');
+
+  const supportsCard =
+    cast.network === 'hypersnap' ||
+    cast.fid < 2 ** 32;
 
   useEffect(() => {
     let active = true;
 
     setProfile(undefined);
-    setCard(null);
     setLoading(true);
 
-    const identity = getProfile(cast.network, cast.fid)
+    void getProfile(cast.network, cast.fid)
       .then(value => {
         if (active && value?.fid === cast.fid) {
           setProfile(value);
         }
       })
-      .catch(() => {});
-
-    const details = (
-      cast.network === 'hypersnap' ||
-      cast.fid < 2 ** 32
-    )
-      ? getProfileCard(cast.fid)
-          .then(value => {
-            if (active) setCard(value);
-          })
-          .catch(() => {})
-      : Promise.resolve();
-
-    void Promise.allSettled([identity, details])
-      .then(() => {
+      .catch(() => {})
+      .finally(() => {
         if (active) setLoading(false);
       });
 
     return () => { active = false; };
   }, [cast.network, cast.fid]);
+
+  useEffect(() => {
+    setCard(null);
+    setCardStatus('loading');
+
+    if (!supportsCard) {
+      setCardStatus('unavailable');
+      return;
+    }
+
+    const refresh = createEngagementRefresh<ProfileCard>({
+      async read(signal) {
+        signal.throwIfAborted();
+
+        const value = await getProfileCard(cast.fid);
+
+        signal.throwIfAborted();
+
+        if (!value) {
+          throw new Error('Profile statistics unavailable');
+        }
+
+        return value;
+      },
+
+      onResult(value) {
+        setCard(value);
+        setCardStatus('ready');
+      },
+
+      onError() {
+        // Preserve the last successful snapshot.
+        setCardStatus('unavailable');
+      }
+    });
+
+    const unsubscribe =
+      subscribeProfileCardInvalidation(
+        cast.fid,
+        () => refresh.invalidate()
+      );
+
+    function visibilityChanged() {
+      refresh.setActive(
+        document.visibilityState === 'visible'
+      );
+    }
+
+    document.addEventListener(
+      'visibilitychange',
+      visibilityChanged
+    );
+
+    visibilityChanged();
+
+    return () => {
+      unsubscribe();
+
+      document.removeEventListener(
+        'visibilitychange',
+        visibilityChanged
+      );
+
+      refresh.stop();
+    };
+  }, [cast.network, cast.fid, supportsCard]);
 
   return (
     <section className="cast character-profile">
@@ -105,6 +168,18 @@ export function CharacterProfile({
           <small>Following</small>
         </div>
       </div>
+
+      <small className="metadata" role="status">
+        {supportsCard
+          ? cardStatus === 'loading'
+            ? 'Loading Hypersnap statistics…'
+            : cardStatus === 'unavailable'
+              ? card
+                ? 'Hypersnap statistics · last known values'
+                : 'Hypersnap statistics unavailable'
+              : 'Hypersnap statistics'
+          : 'Statistics unavailable'}
+      </small>
 
       <button
         className="explore-conversation"
