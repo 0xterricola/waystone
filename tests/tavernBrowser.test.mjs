@@ -129,3 +129,123 @@ test('Tavern keyboard navigation and focus restoration', {
     await server.close();
   }
 });
+
+test('Tavern gamepad navigation and safe return', {
+  timeout: 60000
+}, async () => {
+  const executablePath = process.env.CHROME_PATH ??
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+  const server = await createServer({
+    server: { host: '127.0.0.1', port: 0 },
+    logLevel: 'error'
+  });
+
+  let browser;
+
+  try {
+    await server.listen();
+
+    const address = server.httpServer.address();
+
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox']
+    });
+
+    const page = await browser.newPage();
+    const errors = [];
+
+    page.on('pageerror', error => errors.push(error.message));
+
+    await page.addInitScript(() => {
+      const pad = {
+        buttons: Array.from({ length: 16 }, () => false),
+        axes: [0, 0]
+      };
+
+      Object.defineProperty(window, '__waystoneGamepad', {
+        value: pad
+      });
+
+      Object.defineProperty(navigator, 'getGamepads', {
+        configurable: true,
+        value: () => [{
+          index: 0,
+          id: 'Waystone Regression Controller',
+          connected: true,
+          mapping: 'standard',
+          buttons: pad.buttons.map(pressed => ({
+            pressed,
+            touched: pressed,
+            value: pressed ? 1 : 0
+          })),
+          axes: pad.axes,
+          timestamp: performance.now()
+        }]
+      });
+    });
+
+    await page.goto(
+      `http://127.0.0.1:${address.port}/`,
+      { waitUntil: 'networkidle' }
+    );
+
+    await page.getByRole('button', {
+      name: 'Press Start'
+    }).click();
+
+    await page.getByRole('heading', {
+      name: 'CHOOSE YOUR PATH'
+    }).waitFor();
+
+    await page.getByRole('button', {
+      name: 'Select Tavern'
+    }).click();
+
+    await page.locator(
+      '.atlas-cartridge[data-atlas-tavern]'
+    ).click();
+
+    await page.getByRole('heading', {
+      name: 'The Tavern'
+    }).waitFor();
+
+    await page.waitForFunction(() =>
+      document.querySelector('.controller-status')
+        ?.textContent?.includes('CONTROLLER')
+    );
+
+    // The controller must observe neutral input before arming.
+    await page.waitForTimeout(150);
+
+    await page.evaluate(() => {
+      window.__waystoneGamepad.buttons[1] = true;
+    });
+
+    await page.getByRole('heading', {
+      name: 'CHOOSE YOUR PATH'
+    }).waitFor();
+
+    const atlasTavern = page.locator(
+      '.atlas-cartridge[data-atlas-tavern]'
+    );
+
+    await page.waitForFunction(() => {
+      const target = document.querySelector(
+        '.atlas-cartridge[data-atlas-tavern]'
+      );
+      return target === document.activeElement;
+    });
+
+    console.log('PASS: standard gamepad Back returns to Atlas');
+    console.log('PASS: focus restored after controller navigation');
+
+    assert.deepEqual(errors, [], 'no browser runtime errors');
+    console.log('PASS: no browser runtime errors');
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});
