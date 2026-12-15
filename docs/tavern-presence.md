@@ -61,3 +61,28 @@ dependency becomes available.
 - Independent multi-client communication.
 
 No live presence is enabled by this dependency milestone.
+
+## Transport lifecycle
+
+The transport is independent of React and authentication.
+It accepts an injected backend and bounded binary payloads.
+
+- Single-use transport instances.
+- Explicit connection and disconnection.
+- 30-second connection deadline.
+- 15-second send deadline.
+- Maximum payload of 16 KiB.
+- One outgoing message in flight.
+- No automatic retry of ambiguous submissions.
+- Ignore incoming callbacks outside connected state.
+- Dispose resources returned by a late connection.
+- No storage or identity disclosure at this layer.
+
+Accepted means the backend acknowledged submission,
+not that any other player received the message.
+
+The backend must honor cancellation and clean up
+partially initialized resources if opening fails.
+Cleanup completion depends on the backend settling.
+
+The Waku-specific backend is implemented separately.
