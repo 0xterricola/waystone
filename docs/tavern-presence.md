@@ -143,3 +143,56 @@ SDK operations already dispatched may still complete
 after cancellation. Their outcome remains unknown.
 
 No automatic rejoin or presence announcement.
+
+## Presence statement protocol v1
+
+Dedicated authorization audience:
+
+https://0xterricola.github.io/waystone/?purpose=tavern
+
+Presence uses a fresh non-exportable P-256 key,
+not an existing login key or delegated posting key.
+
+Canonical UTF-8 JSON array:
+
+    [
+      domain, version, audience, contentTopic,
+      network, fid, publicKey, credentialDigest,
+      joinId, sequence, issuedAt, expiresAt,
+      kind, signature
+    ]
+
+The signature covers the canonical first thirteen fields.
+
+- ECDSA P-256 with SHA-256.
+- Raw 64-byte signature encoded as lowercase hex.
+- Uncompressed public key encoded as lowercase hex.
+- SHA-256 credential digest, lowercase hex.
+- Random 256-bit join identifier.
+- Join starts at sequence zero.
+- Heartbeat and leave require positive sequence numbers.
+- Maximum statement lifetime: 60 seconds.
+- Future clock tolerance: five seconds.
+- Maximum statement size: 2048 bytes.
+- Reject noncanonical UTF-8 JSON encodings.
+
+Verification establishes statement integrity and
+possession of the corresponding private key.
+
+It does NOT establish ownership of the claimed FID.
+A separately verified Tavern credential must bind the
+network, FID, public key, audience and credential digest.
+
+Existing read-only login proofs must not be disclosed.
+The credential wire format and verification mechanism
+are subsequent work.
+
+Replay protection requires receiver-side sequence state,
+credential expiration and departed-session tracking.
+Deduplication must not depend on ECDSA signature bytes,
+which can be malleable.
+
+Presence expiration does not guarantee immediate
+remote disappearance after local departure.
+
+No statement transmission is enabled at this checkpoint.

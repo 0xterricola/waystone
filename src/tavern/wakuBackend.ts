@@ -8,8 +8,9 @@ import {
   type SendOutcome
 } from './transport';
 
-export const TAVERN_CONTENT_TOPIC =
-  '/waystone/1/tavern/json';
+import { TAVERN_CONTENT_TOPIC } from './protocol';
+
+export { TAVERN_CONTENT_TOPIC } from './protocol';
 
 export const TAVERN_CLUSTER_ID = 1;
 export const TAVERN_SHARD_COUNT = 8;
