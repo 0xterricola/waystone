@@ -388,3 +388,159 @@ test('Tavern controller selection never implicitly authorizes', {
     await server.close();
   }
 });
+
+async function openTavernHarness(page, port) {
+  await page.goto(
+    `http://127.0.0.1:${port}/tests/fixtures/tavernHarness.html`,
+    { waitUntil: 'networkidle' }
+  );
+
+  await page.getByRole('button', {
+    name: /Hypersnap/
+  }).click();
+
+  await page.getByRole('button', {
+    name: 'Authorize and enter via WalletConnect'
+  }).click();
+
+  await page.getByRole('heading', {
+    name: 'Awaiting approval'
+  }).waitFor();
+}
+
+test('Tavern cancellation disposes late authorization', {
+  timeout: 60000
+}, async () => {
+  const executablePath = process.env.CHROME_PATH ??
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+  const server = await createServer({
+    server: { host: '127.0.0.1', port: 0 },
+    logLevel: 'error'
+  });
+
+  let browser;
+
+  try {
+    await server.listen();
+    const address = server.httpServer.address();
+
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox']
+    });
+
+    const page = await browser.newPage();
+    const errors = [];
+
+    page.on('pageerror', error => errors.push(error.message));
+
+    await openTavernHarness(page, address.port);
+
+    await page.waitForFunction(() =>
+      window.__tavernHarness?.requested === true
+    );
+
+    await page.getByRole('button', {
+      name: 'Cancel and return'
+    }).click();
+
+    await page.getByText('Returned to harness').waitFor();
+
+    await page.waitForFunction(() =>
+      window.__tavernHarness?.aborted === true
+    );
+
+    await page.evaluate(() =>
+      window.__tavernHarness.resolve()
+    );
+
+    await page.waitForFunction(() =>
+      window.__tavernHarness?.disposed === 1
+    );
+
+    assert.deepEqual(
+      await page.evaluate(() => ({
+        aborted: window.__tavernHarness.aborted,
+        disposed: window.__tavernHarness.disposed
+      })),
+      { aborted: true, disposed: 1 }
+    );
+
+    assert.deepEqual(errors, []);
+
+    console.log('PASS: cancellation aborts authorization');
+    console.log('PASS: late authorization is disposed exactly once');
+    console.log('PASS: cancellation produces no browser errors');
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});
+
+test('Tavern unmount disposes late authorization', {
+  timeout: 60000
+}, async () => {
+  const executablePath = process.env.CHROME_PATH ??
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+
+  const server = await createServer({
+    server: { host: '127.0.0.1', port: 0 },
+    logLevel: 'error'
+  });
+
+  let browser;
+
+  try {
+    await server.listen();
+    const address = server.httpServer.address();
+
+    browser = await chromium.launch({
+      executablePath,
+      headless: true,
+      args: ['--no-sandbox']
+    });
+
+    const page = await browser.newPage();
+    const errors = [];
+
+    page.on('pageerror', error => errors.push(error.message));
+
+    await openTavernHarness(page, address.port);
+
+    await page.waitForFunction(() =>
+      window.__tavernHarness?.requested === true
+    );
+
+    await page.getByRole('button', {
+      name: 'Force unmount'
+    }).click();
+
+    await page.waitForFunction(() =>
+      window.__tavernHarness?.aborted === true
+    );
+
+    assert.equal(
+      await page.locator('.tavern-screen').count(),
+      0
+    );
+
+    await page.evaluate(() =>
+      window.__tavernHarness.resolve()
+    );
+
+    await page.waitForFunction(() =>
+      window.__tavernHarness?.disposed === 1
+    );
+
+    assert.deepEqual(errors, []);
+
+    console.log('PASS: unmount aborts pending authorization');
+    console.log('PASS: late authorization is disposed exactly once');
+    console.log('PASS: unmount produces no browser errors');
+  } finally {
+    await browser?.close();
+    await server.close();
+  }
+});

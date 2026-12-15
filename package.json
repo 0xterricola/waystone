@@ -13,7 +13,7 @@
     "prebuild": "npm run patch:waku",
     "pretest": "npm run patch:waku",
     "predev": "npm run patch:waku",
-    "test:browser": "node --test tests/tavernBrowser.test.mjs"
+    "test:browser": "node --test tests/browser/tavernBrowser.test.mjs"
   },
   "dependencies": {
     "@farcaster/auth-client": "0.7.1",
