@@ -335,3 +335,42 @@
 .tavern-private select:disabled {
   opacity: 0.55;
 }
+
+/* Keep identity, consent and conversation controls
+   within the available handheld viewport. */
+.tavern-screen,
+.tavern-consent,
+.tavern-approval,
+.tavern-conversation,
+.tavern-connection {
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.tavern-approval img {
+  max-width: 100%;
+  height: auto;
+}
+
+.tavern-identities > *,
+.tavern-conversation form > * {
+  min-width: 0;
+}
+
+.tavern-conversation textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+@media (max-width: 480px) {
+  .tavern-identities {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tavern-consent button,
+  .tavern-approval button {
+    max-width: 100%;
+    white-space: normal;
+  }
+}

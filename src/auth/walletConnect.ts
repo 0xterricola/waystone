@@ -383,7 +383,13 @@ export async function authorizeTavernWithWalletConnect(
   }
 
   const { authorizeHypersnapTavern } =
-    await import('../tavern/hypersnapAuthorization');
+    await (
+      import.meta.env.DEV
+        ? import('../tavern/hypersnapAuthorization')
+        : Promise.reject(
+            new Error('Tavern authorization is experimental')
+          )
+    );
 
   request.signal.throwIfAborted();
 

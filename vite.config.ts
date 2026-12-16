@@ -14,6 +14,11 @@ function productionBoundary(): Plugin {
         /\/src\/ui\/LivingAtlas\.tsx$/,
         /\/src\/ui\/livingAtlas\.css$/,
         /\/src\/tavern\/logosBackend\.ts$/,
+        /\/src\/tavern\/wakuBackend\.ts$/,
+        /\/src\/tavern\/presenceEngine\.ts$/,
+        /\/src\/tavern\/hypersnapAuthorization\.ts$/,
+        /\/src\/tavern\/farcasterAuthorization\.ts$/,
+        /\/node_modules\/@waku\//,
         /\/node_modules\/@chainsafe\/libp2p-yamux\//
       ];
 
@@ -41,6 +46,10 @@ function productionBoundary(): Plugin {
           'waystone:world:location',
           'waystone:world:location-frame',
           '/waystone/1/world/json',
+          '/waystone/1/tavern/json',
+          'waystone:tavern:credential',
+          '[Tavern] SDK loading',
+          '[Tavern] LightPush submission',
           'Authorize public multiplayer world occupancy.',
           'living-atlas-heading'
         ];

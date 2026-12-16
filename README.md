@@ -69,11 +69,19 @@ browser's Gamepad API but have not been individually validated.
 
 ## An open social world
 
-Waystone currently reads public social data from Farcaster
-and Hypersnap.
+Waystone supports public social exploration across
+Farcaster and Hypersnap.
 
-No account creation, wallet connection, transaction signing
-or application-specific social graph is required.
+Guest exploration requires no account creation, wallet
+connection, transaction signing or application-specific
+social graph.
+
+Optional account authentication and separately authorized
+Hypersnap publishing are supported. Authentication alone
+does not grant publishing authority.
+
+Farcaster publishing remains disabled pending native
+browser submission and security acceptance.
 
 Cartridges, appearance settings and audio preferences are
 stored locally in the browser.
@@ -128,6 +136,32 @@ No application-specific backend is required.
 Public social data and external media are retrieved from
 their respective providers.
 
+## Security and privacy
+
+Waystone does not operate an application-specific backend.
+External social nodes, authentication relays, RPC endpoints
+and media hosts remain infrastructure dependencies.
+
+Authentication, publishing and multiplayer participation
+are distinct authorization scopes.
+
+Authentication and publishing signing keys remain in
+application memory. Local disposal does not guarantee
+remote revocation of previously granted permissions.
+
+Browser-local storage includes preferences, cartridge
+libraries, node configuration and bounded cast-origin
+metadata.
+
+See the technical documentation:
+
+- [Authentication](docs/authentication.md)
+- [Publishing security](docs/farcaster-publishing-security.md)
+- [Reaction authorization](docs/reaction-authorization.md)
+- [Network interoperability](docs/network-interoperability.md)
+- [Tavern architecture](docs/tavern-presence.md)
+- [Living Atlas architecture](docs/multiplayer-worlds.md)
+
 ## Development
 
 Install dependencies:
@@ -174,8 +208,29 @@ upstream attribution and licensing information.
 
 ## Status
 
-Waystone is an experimental, read-only social exploration
-client under active development.
+Waystone is an experimental social exploration client
+under active development.
+
+| Capability | Availability |
+| --- | --- |
+| Farcaster and Hypersnap exploration | Public |
+| Cartridges and Personal Worlds | Public |
+| Controller and keyboard navigation | Public |
+| Optional account authentication | Public |
+| Hypersnap publishing | Public, separately authorized |
+| Farcaster publishing | Disabled |
+| Tavern multiplayer | Development only |
+| Encrypted Tavern conversations | Development only |
+| Living Atlas multiplayer | Development only |
+
+The production Tavern presents an availability notice.
+Multiplayer authorization and transport initialization
+are disabled in production builds.
+
+Experimental multiplayer has been validated against a
+local native Logos mesh. Public connectivity, maintained
+transport interoperability, genuine account approval
+acceptance and independent security review remain pending.
 
 Community cartridge publisher proofs are preserved but
 are not independently verified by Waystone.

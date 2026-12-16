@@ -234,6 +234,13 @@ export default function Tavern({
   }
 
   async function begin(method: ApprovalMethod) {
+    if (!import.meta.env.DEV) {
+      setError(
+        'Tavern multiplayer is not publicly available yet.'
+      );
+      return;
+    }
+
     if (
       stage !== 'lobby' ||
       visitRef.current ||
@@ -581,6 +588,24 @@ export default function Tavern({
             and enter the Tavern.
           </p>
 
+          {!import.meta.env.DEV && (
+            <div className="tavern-connection">
+              <strong>Multiplayer coming soon</strong>
+
+              <p>
+                The Tavern is being prepared for
+                decentralized multiplayer.
+              </p>
+
+              <small>
+                Public network connectivity and
+                security validation are pending.
+                No authorization or presence
+                transmission is enabled.
+              </small>
+            </div>
+          )}
+
           <h3>Choose your identity</h3>
 
           <div className="tavern-identities">
@@ -588,6 +613,7 @@ export default function Tavern({
               const account = accounts[network];
 
               const available = Boolean(
+                import.meta.env.DEV &&
                 account &&
                 account.expiresAt > Date.now()
               );
@@ -628,7 +654,7 @@ export default function Tavern({
             </p>
           )}
 
-          {session && (
+          {import.meta.env.DEV && session && (
             <div className="tavern-consent">
               <h3>Public presence and conversation</h3>
 
