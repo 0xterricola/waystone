@@ -3,9 +3,13 @@ import { multiaddr } from '@multiformats/multiaddr';
 import type { LightNode } from '@waku/sdk';
 
 import { createWakuBackend } from './wakuBackend';
+import { TAVERN_CONTENT_TOPIC } from './protocol';
 import type { LogosExperiment } from './logosExperiment';
 
-export function createLogosBackend(config: LogosExperiment) {
+export function createLogosBackend(
+  config: LogosExperiment,
+  contentTopic: string = TAVERN_CONTENT_TOPIC
+) {
   type Connection = Awaited<
     ReturnType<LightNode['libp2p']['dial']>
   >;
@@ -79,5 +83,5 @@ export function createLogosBackend(config: LogosExperiment) {
         node.libp2p.getConnections().includes(original) &&
         node.isConnected();
     }
-  });
+  }, contentTopic);
 }

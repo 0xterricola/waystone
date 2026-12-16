@@ -10,6 +10,7 @@ import {
 } from './transport';
 
 import { TAVERN_CONTENT_TOPIC } from './protocol';
+import { WORLD_CONTENT_TOPIC } from '../world/protocol';
 import type { LogosExperiment } from './logosExperiment';
 
 type ExperimentalTransport = Readonly<{
@@ -57,8 +58,16 @@ type LoadSdk = () => Promise<WakuSdk>;
 
 export function createWakuBackend(
   loadSdk: LoadSdk = () => import('@waku/sdk'),
-  experiment?: ExperimentalTransport
+  experiment?: ExperimentalTransport,
+  contentTopic: string = TAVERN_CONTENT_TOPIC
 ): TavernTransportBackend {
+  if (
+    contentTopic !== TAVERN_CONTENT_TOPIC &&
+    contentTopic !== WORLD_CONTENT_TOPIC
+  ) {
+    throw new Error('Unsupported Waystone content topic');
+  }
+
   return Object.freeze({
     async open(signal, receive, onConnectionLost) {
       signal.throwIfAborted();
@@ -198,17 +207,17 @@ export function createWakuBackend(
         stage = 'routing configuration';
 
         const encoder = node.createEncoder({
-          contentTopic: TAVERN_CONTENT_TOPIC,
+          contentTopic,
           ephemeral: true
         });
 
         const decoder = node.createDecoder({
-          contentTopic: TAVERN_CONTENT_TOPIC
+          contentTopic
         });
 
         if (
-          encoder.contentTopic !== TAVERN_CONTENT_TOPIC ||
-          decoder.contentTopic !== TAVERN_CONTENT_TOPIC ||
+          encoder.contentTopic !== contentTopic ||
+          decoder.contentTopic !== contentTopic ||
           encoder.pubsubTopic !== decoder.pubsubTopic ||
           encoder.ephemeral !== true
         ) {
@@ -224,7 +233,7 @@ export function createWakuBackend(
           message => {
             if (
               !active ||
-              message.contentTopic !== TAVERN_CONTENT_TOPIC ||
+              message.contentTopic !== contentTopic ||
               message.pubsubTopic !== decoder.pubsubTopic ||
               message.ephemeral !== true ||
               !(message.payload instanceof Uint8Array) ||
