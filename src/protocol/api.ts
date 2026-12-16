@@ -1,3 +1,10 @@
+import {
+  parseTravelerProfile,
+  type TravelerProfile
+} from '../tavern/travelerProfile';
+
+import type { PlayerIdentity } from '../auth/identity';
+
 import { createProfileCardCache } from './profileCardCache';
 export type Network = 'farcaster' | 'hypersnap';
 
@@ -599,6 +606,37 @@ export async function getMostLiked(network: Network, fid: number, n = 37, days =
     token = d.nextPageToken;
   }
   return [...counts].sort((a, b) => b[1] - a[1]).slice(0, n).map(([f, likes]) => ({ fid: f, likes }));
+}
+
+/**
+ * Strict network-scoped metadata for authenticated
+ * Tavern participants. Never use feed profile fallback.
+ */
+export async function getTravelerProfile(
+  account: PlayerIdentity,
+  signal: AbortSignal
+): Promise<TravelerProfile | null> {
+  const fid = Number(account.fid);
+
+  if (
+    !Number.isSafeInteger(fid) ||
+    fid <= 0 ||
+    String(fid) !== account.fid ||
+    (
+      account.network !== 'farcaster' &&
+      account.network !== 'hypersnap'
+    )
+  ) return null;
+
+  const payload = await get<unknown>(
+    account.network,
+    `/v1/userDataByFid?fid=${account.fid}`,
+    signal
+  );
+
+  signal.throwIfAborted();
+
+  return parseTravelerProfile(account, payload);
 }
 
 const profiles = new Map<string, Profile>();

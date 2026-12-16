@@ -217,3 +217,73 @@
 .tavern-conversation .tavern-error {
   color: var(--ws-error);
 }
+
+.tavern-traveler {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tavern-traveler-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface-raised);
+  color: var(--ws-text);
+  font-size: 11px;
+}
+
+.tavern-traveler-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tavern-traveler-details {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tavern-traveler-details strong,
+.tavern-traveler-details small {
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+
+.tavern-traveler-binding {
+  direction: ltr;
+  font-size: 10px;
+  color: var(--ws-text-muted);
+}
+
+.tavern-avatar-preference {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.tavern-avatar-preference span {
+  display: grid;
+  gap: 4px;
+}
+
+.tavern-avatar-preference small {
+  color: var(--ws-text-muted);
+}
+
+.tavern-avatar-preference input {
+  accent-color: var(--ws-primary);
+}
+
+.tavern-avatar-preference input:focus-visible {
+  outline: 2px solid var(--ws-focus);
+  outline-offset: 3px;
+}

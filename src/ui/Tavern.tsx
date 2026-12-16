@@ -27,6 +27,11 @@ import type {
 
 import TavernConversation from './TavernConversation';
 
+import {
+  TravelerProfileProvider,
+  TravelerProfileLabel
+} from './TravelerProfile';
+
 import './tavern.css';
 
 type Session = Readonly<{
@@ -673,7 +678,7 @@ export default function Tavern({
       )}
 
       {stage === 'active' && (
-        <>
+        <TravelerProfileProvider>
           <div className="tavern-connection">
             <strong>Connected to Tavern</strong>
 
@@ -696,8 +701,10 @@ export default function Tavern({
             <ul className="tavern-roster">
               {snapshot.players.map(player => (
                 <li key={player.identity}>
-                  <strong>FID {player.fid}</strong>
-                  <small>{player.network}</small>
+                  <TravelerProfileLabel
+                    network={player.network}
+                    fid={player.fid}
+                  />
                 </li>
               ))}
             </ul>
@@ -716,7 +723,7 @@ export default function Tavern({
               send={sendConversation}
             />
           )}
-        </>
+        </TravelerProfileProvider>
       )}
 
       {stage === 'leaving' && (

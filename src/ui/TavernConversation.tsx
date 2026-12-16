@@ -1,4 +1,8 @@
 import {
+  TravelerProfileLabel
+} from './TravelerProfile';
+
+import {
   useRef,
   useState
 } from 'react';
@@ -114,9 +118,10 @@ export default function TavernConversation({
           <ol>
             {snapshot.messages.map(message => (
               <li key={message.id}>
-                <small className="tavern-message-author">
-                  {message.network} · FID {message.fid}
-                </small>
+                <TravelerProfileLabel
+                  network={message.network}
+                  fid={message.fid}
+                />
 
                 <p dir="auto">
                   {message.text}
