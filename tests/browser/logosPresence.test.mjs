@@ -5,7 +5,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { homedir } from 'node:os';
 
-test('Two Waystone players exchange signed Logos presence', {
+test('Two Waystone players exchange signed Logos presence and conversation', {
   timeout: 120000
 }, async () => {
   const lab = `${homedir()}/Developer/logos-browser-interop/lab`;
@@ -107,6 +107,90 @@ test('Two Waystone players exchange signed Logos presence', {
     await observes(b, '21024');
     console.log('PASS: B discovers A through heartbeat');
 
+    async function send(page, text) {
+      assert.equal(
+        await page.evaluate(
+          text => window.logosPresence.send(text),
+          text
+        ),
+        'accepted'
+      );
+    }
+
+    async function receives(page, fid, text) {
+      await page.waitForFunction(
+        ({ fid, text }) => {
+          const state = window.logosPresence.snapshot();
+
+          return state.phase === 'active' &&
+            state.messages.some(message =>
+              message.network === 'hypersnap' &&
+              message.fid === fid &&
+              message.text === text
+            );
+        },
+        { fid, text },
+        { timeout: 15000 }
+      );
+    }
+
+    const first = 'Greetings from traveler A';
+    const second = 'Greetings from traveler B';
+
+    await send(a, first);
+
+    await receives(b, '21024', first);
+    await receives(a, '21024', first);
+
+    console.log('PASS: A to B authenticated conversation');
+
+    await send(b, second);
+
+    await receives(a, '21025', second);
+    await receives(b, '21025', second);
+
+    console.log('PASS: B to A authenticated conversation');
+
+    const third = 'Second message from A';
+    const fourth = 'Second message from B';
+
+    await send(a, third);
+    await receives(b, '21024', third);
+
+    await send(b, fourth);
+    await receives(a, '21025', fourth);
+
+    await receives(a, '21024', third);
+    await receives(b, '21025', fourth);
+
+    for (const page of [a, b]) {
+      const state = await page.evaluate(
+        () => window.logosPresence.snapshot()
+      );
+
+      assert.equal(state.messages.length, 4);
+
+      assert.equal(
+        new Set(state.messages.map(m => m.id)).size,
+        4
+      );
+
+      for (const fid of ['21024', '21025']) {
+        assert.deepEqual(
+          state.messages
+            .filter(m => m.fid === fid)
+            .map(m => m.sequence)
+            .sort((a, b) => a - b),
+          [0, 1]
+        );
+      }
+    }
+
+    console.log('PASS: both clients retain four attributed messages');
+    console.log('PASS: independent sender sequences');
+    console.log('PASS: no duplicate local/network echoes');
+
+
     assert.equal(
       await a.evaluate(
         () => window.logosPresence.leave()
@@ -132,7 +216,7 @@ test('Two Waystone players exchange signed Logos presence', {
     assert.deepEqual(errors, []);
 
     console.log('PASS: no browser runtime errors');
-    console.log('PASS: native Logos Tavern presence');
+    console.log('PASS: native Logos Tavern presence and conversation');
   } finally {
     await browser?.close();
     await server.close();

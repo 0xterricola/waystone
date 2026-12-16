@@ -1,4 +1,15 @@
 import {
+  verifyTavernConversationFrame,
+  CONVERSATION_FRAME_DOMAIN
+} from './conversationFrame';
+
+import {
+  createTavernConversationRegistry
+} from './conversationRegistry';
+
+import { MAX_TAVERN_PAYLOAD } from './transport';
+
+import {
   encodeTavernCredential,
   type TavernCredential,
   type OwnershipBinding,
@@ -88,6 +99,8 @@ export function createTavernReceiver(
     createFarcasterTavernVerifier(undefined, clock);
 
   const registry = createTavernPlayerRegistry({ clock });
+  const conversations =
+    createTavernConversationRegistry({ clock });
 
   const lifetime = new AbortController();
   const cache = new Map<string, CacheEntry>();
@@ -226,8 +239,24 @@ export function createTavernReceiver(
     let freshness = 0;
 
     try {
-      const frame = await verifyTavernPresenceFrame(
-        payload,
+      if (
+        !(payload instanceof Uint8Array) ||
+        payload.byteLength === 0 ||
+        payload.byteLength > MAX_TAVERN_PAYLOAD
+      ) {
+        return 'invalid';
+      }
+
+      const snapshot = new Uint8Array(payload);
+
+      const envelope: unknown = JSON.parse(
+        new TextDecoder('utf-8', {
+          fatal: true,
+          ignoreBOM: true
+        }).decode(snapshot)
+      );
+
+      const verify: VerifyOwnership =
         async (credential, signal) => {
           const entry = await resolveOwnership(
             credential, signal
@@ -235,7 +264,29 @@ export function createTavernReceiver(
 
           freshness = entry.validUntil;
           return entry.binding;
-        },
+        };
+
+      if (
+        Array.isArray(envelope) &&
+        envelope[0] === CONVERSATION_FRAME_DOMAIN
+      ) {
+        const frame = await verifyTavernConversationFrame(
+          snapshot,
+          verify,
+          signal,
+          clock
+        );
+
+        signal.throwIfAborted();
+
+        if (clock() >= freshness) return 'expired';
+
+        return conversations.apply(frame, freshness);
+      }
+
+      const frame = await verifyTavernPresenceFrame(
+        snapshot,
+        verify,
         signal,
         clock
       );
@@ -265,11 +316,13 @@ export function createTavernReceiver(
     pending.clear();
     requests.length = 0;
     registry.close();
+    conversations.close();
   }
 
   return Object.freeze({
     receive,
     getPlayers: registry.getPlayers,
+    getMessages: conversations.getMessages,
     close
   });
 }

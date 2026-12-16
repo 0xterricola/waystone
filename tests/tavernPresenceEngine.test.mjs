@@ -9,6 +9,7 @@ const compiled = await build({
       export * from './src/tavern/authorization.ts';
       export * from './src/tavern/credential.ts';
       export * from './src/tavern/presenceFrame.ts';
+      export * from './src/tavern/conversationFrame.ts';
       export * from './src/auth/identity.ts';
     `,
     resolveDir: process.cwd(),
@@ -28,6 +29,7 @@ const {
   encodeTavernCredential,
   verifyTavernCredential,
   verifyTavernPresenceFrame,
+  verifyTavernConversationFrame,
   encodeTavernPresenceFrame
 } = await import(
   'data:text/javascript;base64,' +
@@ -429,3 +431,137 @@ test('Engine external cancellation prevents further publishing',
     assert.equal(h.auth.isActive(), false);
   }
 );
+
+
+test('Engine publishes authenticated conversation frames', async t => {
+  const h = await harness(t);
+
+  await assert.rejects(() =>
+    h.engine.sendConversation('Before joining')
+  );
+
+  await h.engine.start();
+
+  assert.equal(
+    await h.engine.sendConversation('Hello travelers'),
+    'accepted'
+  );
+
+  const frame = await verifyTavernConversationFrame(
+    h.sent[1],
+    async c => c,
+    h.controller.signal,
+    () => now
+  );
+
+  assert.equal(frame.statement.text, 'Hello travelers');
+  assert.equal(frame.statement.sequence, 0);
+  assert.equal(frame.statement.fid, '21024');
+
+  const snapshot = h.engine.getSnapshot();
+
+  assert.equal(snapshot.conversationDelivery, 'accepted');
+  assert.equal(snapshot.delivery, 'accepted');
+  assert.equal(snapshot.sending, false);
+});
+
+test('Engine never retries ambiguous conversation submission', async t => {
+  const h = await harness(t);
+
+  await h.engine.start();
+
+  h.setDelivery('unknown');
+
+  assert.equal(
+    await h.engine.sendConversation('Unconfirmed message'),
+    'unknown'
+  );
+
+  assert.equal(h.sent.length, 2);
+  assert.equal(
+    h.engine.getSnapshot().conversationDelivery,
+    'unknown'
+  );
+});
+
+test('Invalid conversation text never reaches transport', async t => {
+  const h = await harness(t);
+
+  await h.engine.start();
+
+  for (const text of ['', 'x'.repeat(1025)]) {
+    await assert.rejects(() =>
+      h.engine.sendConversation(text)
+    );
+  }
+
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.engine.getPhase(), 'active');
+  assert.equal(h.auth.isActive(), true);
+});
+
+test('Conversation publication excludes concurrent sends and heartbeat', async t => {
+  const h = await harness(t);
+
+  await h.engine.start();
+
+  let release;
+  let entered;
+
+  const blocked = new Promise(resolve => {
+    release = resolve;
+  });
+
+  const submitted = new Promise(resolve => {
+    entered = resolve;
+  });
+
+  h.beforeSend(async () => {
+    entered();
+    await blocked;
+  });
+
+  const pending = h.engine.sendConversation('First');
+
+  try {
+    await submitted;
+
+    const inFlightCount = h.sent.length;
+
+    assert.equal(h.engine.getSnapshot().sending, true);
+
+    await assert.rejects(() =>
+      h.engine.sendConversation('Concurrent')
+    );
+
+    h.setTime(now + 20000);
+    await h.engine.pulse();
+
+    assert.equal(h.sent.length, inFlightCount);
+  } finally {
+    release();
+    await pending;
+    h.beforeSend(undefined);
+  }
+
+  assert.equal(h.sent.length, 2);
+
+  await h.engine.pulse();
+
+  assert.equal(h.sent.length, 3);
+  assert.equal((await h.inspect(2)).kind, 'heartbeat');
+});
+
+test('Closed engine rejects further conversation publication', async t => {
+  const h = await harness(t);
+
+  await h.engine.start();
+  await h.engine.close();
+
+  await assert.rejects(() =>
+    h.engine.sendConversation('After closing')
+  );
+
+  assert.deepEqual(h.engine.getSnapshot().messages, []);
+  assert.equal(h.auth.isActive(), false);
+});

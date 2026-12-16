@@ -54,6 +54,7 @@ function App() {
           credential: {} as TavernAuthorization['credential'],
           copyCredentialBytes: () => new Uint8Array(),
           signPresence: async () => new Uint8Array(),
+          signConversation: async () => new Uint8Array(),
           isActive: () => true,
           dispose: () => {
             state.disposed++;

@@ -1,3 +1,11 @@
+import {
+  encodeTavernConversationFrame
+} from './conversationFrame';
+
+import {
+  validateConversationText
+} from './conversationStatement';
+
 import type {
   TavernAuthorization
 } from './authorization';
@@ -96,6 +104,7 @@ export function createTavernPresenceEngine(
   let delivery: SendOutcome | null = null;
   let nextHeartbeat = 0;
   let sending = false;
+  let conversationDelivery: SendOutcome | null = null;
 
   let stopPulse: (() => void) | undefined;
   let closing: Promise<void> | undefined;
@@ -309,6 +318,78 @@ export function createTavernPresenceEngine(
     }
   }
 
+  async function sendConversation(
+    text: string
+  ): Promise<SendOutcome> {
+    validateConversationText(text);
+    requireContext('active');
+
+    if (
+      sending ||
+      transport.getPhase() !== 'connected'
+    ) {
+      throw new Error('Tavern conversation unavailable');
+    }
+
+    sending = true;
+    conversationDelivery = null;
+    notify();
+
+    try {
+      const credentialBytes = auth.copyCredentialBytes();
+      const statement = await auth.signConversation(text);
+
+      requireContext('active');
+
+      if (transport.getPhase() !== 'connected') {
+        throw new Error('Tavern transport unavailable');
+      }
+
+      const frame = encodeTavernConversationFrame(
+        credentialBytes,
+        statement
+      );
+
+      const outcome = await transport.send(frame);
+
+      requireContext('active');
+
+      if (transport.getPhase() !== 'connected') {
+        throw new Error('Tavern transport disconnected');
+      }
+
+      conversationDelivery = outcome;
+
+      // Reconcile acknowledged submissions through the same
+      // authenticated receiver used for remote conversations.
+      // Network echoes share the semantic replay identity.
+      if (outcome === 'accepted') {
+        await receiver.receive(frame);
+        requireContext('active');
+      }
+
+      return outcome;
+    } catch (error) {
+      if (
+        getPhase() === 'active' &&
+        (
+          !auth.isActive() ||
+          transport.getPhase() !== 'connected' ||
+          signal.aborted ||
+          isCurrent() !== true
+        )
+      ) {
+        void finish('failed').catch(() => {});
+      }
+
+      throw error;
+    } finally {
+      sending = false;
+
+      if (getPhase() === 'active') notify();
+    }
+  }
+
   async function leave():
     Promise<SendOutcome | 'not-sent'> {
     if (
@@ -354,6 +435,11 @@ export function createTavernPresenceEngine(
     return Object.freeze({
       phase,
       delivery,
+      conversationDelivery,
+      sending,
+      messages: phase === 'active'
+        ? receiver.getMessages()
+        : Object.freeze([]),
       players: Object.freeze(players)
     });
   }
@@ -361,6 +447,7 @@ export function createTavernPresenceEngine(
   return Object.freeze({
     start,
     pulse,
+    sendConversation,
     leave,
     close: () => finish('closed'),
     getPhase,

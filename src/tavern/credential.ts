@@ -1,4 +1,9 @@
 import {
+  verifyConversationStatement,
+  type ConversationStatement
+} from './conversationStatement';
+
+import {
   identityId,
   type IdentityNetwork
 } from '../auth/identity';
@@ -323,6 +328,48 @@ export async function verifyAuthenticatedPresence(
     statement.expiresAt > credential.expiresAt
   ) {
     throw new Error('Presence credential mismatch or expiration');
+  }
+
+  return statement;
+}
+
+
+export async function verifyAuthenticatedConversation(
+  payload: Uint8Array,
+  credential: VerifiedTavernCredential,
+  signal: AbortSignal,
+  clock: () => number = Date.now
+): Promise<ConversationStatement> {
+  signal.throwIfAborted();
+
+  if (!isVerifiedTavernCredential(credential)) {
+    throw new Error('Unverified Tavern credential');
+  }
+
+  const statement = await verifyConversationStatement(
+    payload,
+    clock()
+  );
+
+  signal.throwIfAborted();
+
+  const now = clock();
+
+  if (
+    !Number.isSafeInteger(now) ||
+    now < credential.issuedAt ||
+    credential.expiresAt <= now ||
+    statement.expiresAt <= now ||
+    statement.network !== credential.network ||
+    statement.fid !== credential.fid ||
+    statement.publicKey !== credential.publicKey ||
+    statement.joinId !== credential.joinId ||
+    statement.credentialDigest !==
+      credential.credentialDigest ||
+    statement.issuedAt < credential.issuedAt ||
+    statement.expiresAt > credential.expiresAt
+  ) {
+    throw new Error('Conversation credential mismatch or expiration');
   }
 
   return statement;

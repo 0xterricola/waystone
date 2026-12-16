@@ -1,5 +1,7 @@
 import {
   verifyAuthenticatedPresence,
+  verifyAuthenticatedConversation,
+  isVerifiedTavernCredential,
   type VerifiedTavernCredential
 } from './credential';
 
@@ -8,7 +10,15 @@ import {
   type PresenceKind
 } from './presenceStatement';
 
-import { PRESENCE_TTL } from './protocol';
+import {
+  PRESENCE_TTL,
+  CONVERSATION_TTL
+} from './protocol';
+
+import {
+  signConversationStatement,
+  validateConversationText
+} from './conversationStatement';
 
 export interface TavernAuthorization {
   readonly credential: VerifiedTavernCredential;
@@ -16,6 +26,8 @@ export interface TavernAuthorization {
   copyCredentialBytes(): Uint8Array;
 
   signPresence(kind: PresenceKind): Promise<Uint8Array>;
+
+  signConversation(text: string): Promise<Uint8Array>;
 
   isActive(): boolean;
 
@@ -45,6 +57,7 @@ export function createTavernAuthorization(
     now < credential.issuedAt ||
     now >= credential.expiresAt ||
     isCurrent() !== true ||
+    !isVerifiedTavernCredential(credential) ||
     privateKey.extractable ||
     privateKey.type !== 'private'
   ) {
@@ -61,6 +74,7 @@ export function createTavernAuthorization(
 
   let key: CryptoKey | null = privateKey;
   let sequence = 0;
+  let conversationSequence = 0;
   let disposed = false;
   let signing = false;
 
@@ -199,10 +213,67 @@ export function createTavernAuthorization(
     }
   }
 
+  async function signConversation(
+    text: string
+  ): Promise<Uint8Array> {
+    const issuedAt = requireCurrent();
+
+    validateConversationText(text);
+
+    if (
+      signing ||
+      !key ||
+      sequence === 0 ||
+      !Number.isSafeInteger(conversationSequence)
+    ) {
+      throw new Error('Tavern conversation signing unavailable');
+    }
+
+    signing = true;
+
+    try {
+      const payload = await signConversationStatement({
+        network: credential.network,
+        fid: credential.fid,
+        publicKey: credential.publicKey,
+        credentialDigest: credential.credentialDigest,
+        joinId: credential.joinId,
+        sequence: conversationSequence,
+        issuedAt,
+        expiresAt: Math.min(
+          issuedAt + CONVERSATION_TTL,
+          credential.expiresAt
+        ),
+        text
+      }, key, issuedAt);
+
+      requireCurrent();
+
+      await verifyAuthenticatedConversation(
+        payload,
+        credential,
+        lifetime.signal,
+        clock
+      );
+
+      requireCurrent();
+
+      conversationSequence++;
+
+      return payload;
+    } catch (error) {
+      dispose();
+      throw error;
+    } finally {
+      signing = false;
+    }
+  }
+
   return Object.freeze({
     credential,
     copyCredentialBytes,
     signPresence,
+    signConversation,
     isActive,
     dispose
   });

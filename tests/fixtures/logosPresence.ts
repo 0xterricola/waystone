@@ -82,6 +82,12 @@ Object.assign(window, {
       return engine?.getSnapshot();
     },
 
+    async send(text: string) {
+      if (!engine) throw Error('Not initialized');
+
+      return engine.sendConversation(text);
+    },
+
     async leave() {
       return engine?.leave();
     },

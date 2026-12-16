@@ -25,6 +25,8 @@ import type {
   createTavernPresenceEngine
 } from '../tavern/presenceEngine';
 
+import TavernConversation from './TavernConversation';
+
 import './tavern.css';
 
 type Session = Readonly<{
@@ -446,6 +448,26 @@ export default function Tavern({
     }
   }
 
+  async function sendConversation(text: string) {
+    const visit = visitRef.current;
+
+    if (
+      !visit?.engine ||
+      stage !== 'active'
+    ) {
+      throw new Error('Tavern conversation unavailable');
+    }
+
+    requireCurrent(visit);
+
+    const result =
+      await visit.engine.sendConversation(text);
+
+    requireCurrent(visit);
+
+    return result;
+  }
+
   function returnNow() {
     const visit = visitRef.current;
 
@@ -562,7 +584,7 @@ export default function Tavern({
 
           {session && (
             <div className="tavern-consent">
-              <h3>Public presence</h3>
+              <h3>Public presence and conversation</h3>
 
               <p>
                 Your selected account, session key,
@@ -575,6 +597,13 @@ export default function Tavern({
                 Other participants and network observers
                 may retain this information.
                 Leaving cannot erase their copies.
+              </p>
+
+              <p>
+                Conversation messages are public,
+                authenticated and not encrypted.
+                Other participants and observers
+                may retain them.
               </p>
 
               <p>
@@ -680,6 +709,13 @@ export default function Tavern({
             Participants are discovered through live
             authenticated presence messages.
           </small>
+
+          {snapshot?.phase === 'active' && (
+            <TavernConversation
+              snapshot={snapshot}
+              send={sendConversation}
+            />
+          )}
         </>
       )}
 
