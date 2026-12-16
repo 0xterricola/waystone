@@ -1,4 +1,10 @@
 import {
+  isTransportOccupied,
+  acquireTransportOwnership,
+  releaseTransportOwnership
+} from '../network/transportOwnership';
+
+import {
   useLayoutEffect,
   useRef,
   useState
@@ -87,9 +93,6 @@ interface Visit {
   closing?: Promise<void>;
 }
 
-// Prevent overlapping Waku engines across lobby mounts.
-// A failed cleanup must not release this gate.
-let transportOwner: Visit | null = null;
 
 async function closeVisit(visit: Visit): Promise<void> {
   visit.controller.abort();
@@ -98,9 +101,7 @@ async function closeVisit(visit: Visit): Promise<void> {
 
   if (!visit.closing) {
     visit.closing = visit.engine.close().then(() => {
-      if (transportOwner === visit) {
-        transportOwner = null;
-      }
+      releaseTransportOwnership(visit);
     });
   }
 
@@ -245,9 +246,9 @@ export default function Tavern({
       (session.identity.network === 'farcaster')
     ) return;
 
-    if (transportOwner) {
+    if (isTransportOccupied()) {
       setError(
-        'Previous Tavern connection is still closing. ' +
+        'Previous multiplayer connection is still closing. ' +
         'Return to the Atlas and try again.'
       );
       return;
@@ -374,7 +375,7 @@ export default function Tavern({
 
       requireCurrent(visit);
 
-      if (transportOwner) {
+      if (isTransportOccupied()) {
         throw new Error('Tavern transport occupied');
       }
 
@@ -401,7 +402,7 @@ export default function Tavern({
 
       requireCurrent(visit);
 
-      if (transportOwner) {
+      if (isTransportOccupied()) {
         throw new Error('Tavern transport occupied');
       }
 
@@ -434,7 +435,7 @@ export default function Tavern({
         });
 
       visit.engine = engine;
-      transportOwner = visit;
+      acquireTransportOwnership(visit, 'tavern');
 
       await engine.start();
 

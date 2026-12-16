@@ -76,7 +76,8 @@ function abortable<T>(
 
 export function createTavernTransport(
   backend: TavernTransportBackend,
-  receive: (payload: Uint8Array) => void
+  receive: (payload: Uint8Array) => void,
+  onFailure?: () => void
 ) {
   const lifetime = new AbortController();
 
@@ -106,13 +107,22 @@ export function createTavernTransport(
   }
 
   function fail(): void {
-    if (phase === 'closed') return;
+    if (
+      phase === 'closed' ||
+      phase === 'failed'
+    ) return;
 
     phase = 'failed';
     lifetime.abort();
 
     // Explicit close() retains access to cleanup errors.
     void release().catch(() => {});
+
+    try {
+      onFailure?.();
+    } catch {
+      // Observer failure cannot interrupt cleanup.
+    }
   }
 
   async function connect(): Promise<void> {

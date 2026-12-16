@@ -48,6 +48,39 @@ interface AuthorizationContext {
   };
 }
 
+// One local signing authority per credential digest.
+// Retain issuance records through credential expiration.
+const issuedAuthorities = new Map<string, number>();
+const MAX_ISSUED_AUTHORITIES = 512;
+
+let issuanceTime = 0;
+
+function reserveAuthority(
+  credential: VerifiedWorldCredential,
+  now: number
+): void {
+  issuanceTime = Math.max(issuanceTime, now);
+
+  for (const [digest, expiration] of issuedAuthorities) {
+    if (expiration <= issuanceTime) {
+      issuedAuthorities.delete(digest);
+    }
+  }
+
+  if (
+    credential.expiresAt <= issuanceTime ||
+    issuedAuthorities.has(credential.credentialDigest) ||
+    issuedAuthorities.size >= MAX_ISSUED_AUTHORITIES
+  ) {
+    throw new Error('World authority issuance unavailable');
+  }
+
+  issuedAuthorities.set(
+    credential.credentialDigest,
+    credential.expiresAt
+  );
+}
+
 export async function createWorldAuthorization(
   credential: VerifiedWorldCredential,
   privateKey: CryptoKey,
@@ -287,7 +320,14 @@ export async function createWorldAuthorization(
   }
 
   // Revalidate after asynchronous initialization.
-  requireCurrent();
+  try {
+    const now = requireCurrent();
+
+    reserveAuthority(credential, now);
+  } catch (error) {
+    dispose();
+    throw error;
+  }
 
   return Object.freeze({
     credential,

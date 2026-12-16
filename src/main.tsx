@@ -1,3 +1,13 @@
+import {
+  lazy,
+  Suspense,
+  useMemo
+} from 'react';
+
+import type {
+  WorldNavigation
+} from './world/navigation';
+
 import Tavern from './ui/Tavern';
 import {
   invalidateCastEngagement
@@ -255,7 +265,12 @@ function scrollReader(delta: number): boolean {
   return true;
 }
 
+const ExperimentalLivingAtlas = import.meta.env.DEV
+  ? lazy(() => import('./ui/LivingAtlas'))
+  : null;
+
 function Reader({
+  onWorldNavigation,
   publishing,
   cartridge,
   onEject,
@@ -263,6 +278,10 @@ function Reader({
   paused,
   includeLiveReplies
 }: {
+  onWorldNavigation?: (
+    navigation: WorldNavigation | null
+  ) => void;
+
   publishing: ReactionPublishing;
   includeLiveReplies: boolean;
   cartridge: Cartridge | 'live';
@@ -555,6 +574,24 @@ function Reader({
   const [personalWorld, setPersonalWorld] =
     useState<Cast | null>(null);
   const [worldIndex, setWorldIndex] = useState(0);
+
+  useLayoutEffect(() => {
+    if (!import.meta.env.DEV || !onWorldNavigation) return;
+
+    onWorldNavigation(
+      personalWorld
+        ? {
+            kind: 'personal',
+            identity: {
+              network: personalWorld.network,
+              fid: String(personalWorld.fid)
+            }
+          }
+        : null
+    );
+
+    return () => onWorldNavigation(null);
+  }, [personalWorld, onWorldNavigation]);
 
   const worldResult = usePersonalWorld(personalWorld);
   const world = {
@@ -2195,6 +2232,10 @@ function App() {
   const [library, setLibrary] = useState(loadLibrary);
   const [active, setActive] =
     useState<Cartridge | 'live' | null>(null);
+
+  const [personalWorldNavigation, setPersonalWorldNavigation] =
+    useState<WorldNavigation | null>(null);
+
   const [input, setInput] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -2687,6 +2728,37 @@ function App() {
     }
   }
 
+  const multiplayerNavigation = useMemo<WorldNavigation>(() => {
+    if (!started) return { kind: 'title' };
+    if (tavernOpen) return { kind: 'tavern' };
+    if (paused) return { kind: 'menu' };
+    if (inventory) return { kind: 'inventory' };
+    if (exchange) return { kind: 'exchange' };
+
+    if (active) {
+      if (personalWorldNavigation) {
+        return personalWorldNavigation;
+      }
+
+      return active === 'live'
+        ? { kind: 'live' }
+        : {
+            kind: 'cartridge',
+            cartridge: active
+          };
+    }
+
+    return { kind: 'atlas' };
+  }, [
+    started,
+    tavernOpen,
+    paused,
+    inventory,
+    exchange,
+    active,
+    personalWorldNavigation
+  ]);
+
   const connected = useGamepad(
     handleGamepad,
     !active && !inventory && !paused,
@@ -3022,6 +3094,11 @@ function App() {
 
       {active ? (
         <Reader
+          onWorldNavigation={
+            import.meta.env.DEV
+              ? setPersonalWorldNavigation
+              : undefined
+          }
           publishing={publishing}
           includeLiveReplies={includeLiveReplies}
           cartridge={active}
@@ -3359,6 +3436,18 @@ function App() {
             {connected ? '△' : 'I'} Inventory
           </button>
         </section>
+      )}
+
+      {import.meta.env.DEV && ExperimentalLivingAtlas && (
+        <Suspense fallback={null}>
+          <ExperimentalLivingAtlas
+            accounts={playerSessions.accounts}
+            navigation={multiplayerNavigation}
+            canJoin={
+              multiplayerNavigation.kind === 'atlas'
+            }
+          />
+        </Suspense>
       )}
 
       {connected && (

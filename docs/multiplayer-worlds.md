@@ -1,6 +1,6 @@
 # Waystone Multiplayer Worlds
 
-Status: A17 architecture proposal.
+Status: A17 experimental implementation validated.
 Baseline: A16.10, commit 3858314.
 
 ## Objective
@@ -188,3 +188,57 @@ restore expired or departed sessions.
 No browsing activity is published implicitly.
 
 No centralized application backend.
+
+## A17 implementation and acceptance
+
+Implemented:
+
+- Dedicated World authorization for Farcaster and Hypersnap.
+- Nonextractable ephemeral session signing keys.
+- Canonical signed location snapshots and credential binding.
+- Bounded ownership verification and replay protection.
+- Independent occupancy registries with expiring statements.
+- Native Logos transport and isolated World content topic.
+- Exclusive browser-runtime transport ownership across
+  Tavern and World.
+- Explicit Living Atlas participation and public disclosure consent.
+- Remote traveler rendering and destination-scoped occupancy.
+- Account invalidation, cancellation and departure handling.
+- Production module-graph and bundle-marker isolation audits.
+
+Validated:
+
+- Native multi-browser World synchronization.
+- Native Tavern presence and public conversations.
+- Native encrypted private Tavern conversations.
+- Rendered guest participation restrictions.
+- Rendered consent and pending approval cancellation.
+- Rendered multiplayer joining with real wallet signatures
+  and synthetic custody resolution.
+- Remote roster discovery, destination isolation and convergence.
+- Explicit departure and Tavern navigation.
+- Browser network interruption, local participation invalidation,
+  remote occupancy expiration and no automatic reauthorization.
+- Simulated cleanup failure retaining transport ownership.
+
+Current limitations:
+
+- World participation remains development-only.
+- Native acceptance uses a local Logos test mesh.
+- Account ownership is synthetic in automated native acceptance.
+- Genuine Farcaster and Hypersnap approval acceptance remains pending.
+- Public browser-compatible Logos infrastructure remains pending.
+- Maintained native transport interoperability remains a release gate.
+- Transport ownership is scoped to a browser runtime, not all tabs.
+- Browser interruption acceptance does not establish a strict
+  connection-loss detection latency guarantee.
+- Multiplayer advertises destination occupancy, not proof of
+  actual rendering or physical presence.
+- Live World and custom cartridges are not multiplayer-enabled.
+- Utility screens retain the previous advertised destination.
+- Controller-specific multiplayer panel navigation and visual
+  manual acceptance remain pending.
+
+No application backend, centralized occupancy database,
+transaction permissions or social publishing authority
+is introduced by this implementation.

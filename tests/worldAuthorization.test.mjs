@@ -452,3 +452,90 @@ test('Explicit disposal prevents future signing',
     );
   }
 );
+
+test('One credential cannot issue multiple signing authorities',
+  async () => {
+    const f = await fixture();
+
+    const first = await f.create();
+
+    try {
+      await assert.rejects(
+        () => f.create(),
+        /authority issuance unavailable/
+      );
+
+      assert.equal(first.isActive(), true);
+
+      const frame = await f.verify(
+        await first.signOccupancy(
+          atlasDestination()
+        )
+      );
+
+      assert.equal(frame.statement.sequence, 0);
+    } finally {
+      first.dispose();
+    }
+  }
+);
+
+test('Disposal cannot reset authority issuance or sequence state',
+  async () => {
+    const f = await fixture();
+
+    const auth = await f.create();
+
+    await auth.signOccupancy(
+      atlasDestination()
+    );
+
+    auth.dispose();
+
+    await assert.rejects(
+      () => f.create(),
+      /authority issuance unavailable/
+    );
+  }
+);
+
+test('Concurrent authority issuance admits exactly one owner',
+  async () => {
+    const f = await fixture();
+
+    const results = await Promise.allSettled([
+      f.create(),
+      f.create()
+    ]);
+
+    const accepted = results.filter(
+      result => result.status === 'fulfilled'
+    );
+
+    const rejected = results.filter(
+      result => result.status === 'rejected'
+    );
+
+    try {
+      assert.equal(accepted.length, 1);
+      assert.equal(rejected.length, 1);
+
+      assert.match(
+        rejected[0].reason.message,
+        /authority issuance unavailable/
+      );
+
+      const frame = await f.verify(
+        await accepted[0].value.signOccupancy(
+          atlasDestination()
+        )
+      );
+
+      assert.equal(frame.statement.sequence, 0);
+    } finally {
+      for (const result of accepted) {
+        result.value.dispose();
+      }
+    }
+  }
+);

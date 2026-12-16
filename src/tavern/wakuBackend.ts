@@ -63,7 +63,11 @@ export function createWakuBackend(
 ): TavernTransportBackend {
   if (
     contentTopic !== TAVERN_CONTENT_TOPIC &&
-    contentTopic !== WORLD_CONTENT_TOPIC
+    !(
+      import.meta.env.DEV &&
+      experiment &&
+      contentTopic === WORLD_CONTENT_TOPIC
+    )
   ) {
     throw new Error('Unsupported Waystone content topic');
   }

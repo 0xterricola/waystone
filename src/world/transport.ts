@@ -72,7 +72,8 @@ export function createWorldTransport(
 
   async function connect(
     receive: (payload: Uint8Array) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onConnectionLost?: () => void
   ): Promise<void> {
     signal.throwIfAborted();
 
@@ -94,6 +95,11 @@ export function createWorldTransport(
           !signal.aborted
         ) {
           receive(payload);
+        }
+      },
+      () => {
+        if (!closed && !signal.aborted) {
+          onConnectionLost?.();
         }
       }
     );

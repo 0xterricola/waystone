@@ -1,0 +1,93 @@
+.living-atlas {
+  display: grid;
+  gap: .7rem;
+  min-width: 0;
+  padding: .85rem;
+  border: 1px solid currentColor;
+  font: inherit;
+}
+
+.living-atlas-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .5rem;
+}
+
+.living-atlas h3,
+.living-atlas p,
+.living-atlas ul {
+  margin: 0;
+}
+
+.living-atlas small {
+  display: block;
+  overflow-wrap: anywhere;
+  opacity: .8;
+}
+
+.living-atlas-identities,
+.living-atlas-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.living-atlas button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.living-atlas button:focus-visible,
+.living-atlas a:focus-visible,
+.living-atlas input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
+.living-atlas-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  line-height: 1.5;
+}
+
+.living-atlas-consent input {
+  flex: 0 0 auto;
+  margin-top: .3rem;
+}
+
+.living-atlas-approval {
+  display: grid;
+  justify-items: start;
+  gap: .65rem;
+}
+
+.living-atlas-approval img {
+  max-width: 100%;
+  height: auto;
+  background: white;
+}
+
+.living-atlas-roster {
+  display: grid;
+  gap: .5rem;
+  list-style: none;
+  padding: 0;
+  max-height: 16rem;
+  overflow: auto;
+}
+
+.living-atlas-roster li {
+  min-width: 0;
+  padding: .4rem 0;
+}
+
+@media (max-width: 480px) {
+  .living-atlas-actions,
+  .living-atlas-identities {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

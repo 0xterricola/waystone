@@ -13,6 +13,9 @@ const compiled = await build({
     loader: 'ts'
   },
   bundle: true,
+  define: {
+    'import.meta.env.DEV': 'true'
+  },
   platform: 'browser',
   format: 'esm',
   write: false,
@@ -81,10 +84,11 @@ function fixture(behavior = {}) {
     received,
     sent,
 
-    connect() {
+    connect(onConnectionLost) {
       return transport.connect(
         bytes => received.push(bytes),
-        controller.signal
+        controller.signal,
+        onConnectionLost
       );
     },
 
@@ -429,7 +433,15 @@ test('World backend isolates encoder decoder and incoming topic',
     const transport = createWorldTransport(
       createWakuBackend(
         async () => f.sdk,
-        undefined,
+        {
+          config: {
+            endpoint: '/dns4/localhost/tcp/18000/wss'
+          },
+          muxer: {},
+          async dial() {},
+          async ready() {},
+          connected: () => true
+        },
         WORLD_CONTENT_TOPIC
       )
     );
@@ -537,5 +549,73 @@ test('Existing Tavern backend retains default topic isolation',
     } finally {
       await connection.close();
     }
+  }
+);
+
+test('Transport connection loss is propagated exactly once',
+  async () => {
+    const f = fixture();
+
+    let notifications = 0;
+
+    await f.connect(() => {
+      notifications++;
+    });
+
+    f.disconnect();
+    f.disconnect();
+
+    assert.equal(notifications, 1);
+
+    f.receive(new Uint8Array([1]));
+
+    assert.equal(f.received.length, 0);
+
+    await f.transport.close();
+
+    assert.equal(f.closes(), 1);
+  }
+);
+
+test('Successful send preserves connection cancellation listener',
+  async () => {
+    const f = fixture();
+
+    await f.connect();
+
+    assert.equal(
+      await f.transport.send(
+        new Uint8Array([1]),
+        f.controller.signal
+      ),
+      'accepted'
+    );
+
+    f.controller.abort();
+
+    // Permit the abort-triggered resource cleanup to run.
+    await new Promise(resolve =>
+      setTimeout(resolve, 0)
+    );
+
+    assert.equal(f.closes(), 1);
+
+    await f.transport.close();
+
+    assert.equal(f.closes(), 1);
+  }
+);
+
+
+test('World topic requires explicit experimental transport',
+  () => {
+    assert.throws(
+      () => createWakuBackend(
+        undefined,
+        undefined,
+        WORLD_CONTENT_TOPIC
+      ),
+      /Unsupported Waystone content topic/
+    );
   }
 );

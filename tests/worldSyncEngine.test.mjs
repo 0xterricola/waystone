@@ -6,6 +6,7 @@ const compiled = await build({
   stdin: {
     contents: `
       export * from './src/world/syncEngine.ts';
+      export * from './src/network/transportOwnership.ts';
       export * from './src/world/authorization.ts';
       export * from './src/world/credential.ts';
       export * from './src/world/destination.ts';
@@ -35,6 +36,18 @@ const {
   Buffer.from(compiled.outputFiles[0].text)
     .toString('base64')
 );
+
+let runtimeId = 0;
+
+async function independentRuntime() {
+  return import(
+    'data:text/javascript;base64,' +
+    Buffer.from(
+      compiled.outputFiles[0].text +
+      '\n// runtime ' + runtimeId++
+    ).toString('base64')
+  );
+}
 
 const now = 1800000000000;
 const atlas = atlasDestination();
@@ -66,12 +79,21 @@ async function fixture(t) {
   const engines = [];
 
   t.after(async () => {
-    await Promise.all(
+    await Promise.allSettled(
       engines.map(engine => engine.close())
     );
   });
 
   async function participant(fid, behavior = {}) {
+    const {
+      createWorldSyncEngine,
+      createWorldAuthorization,
+      verifyWorldCredential,
+      isTransportOccupied,
+      acquireTransportOwnership,
+      releaseTransportOwnership
+    } = await independentRuntime();
+
     const controller = new AbortController();
     const key = await createSessionKey();
 
@@ -108,10 +130,12 @@ async function fixture(t) {
 
     const sent = [];
     let endpoint = null;
+    let connectionLost;
     let closes = 0;
 
     const transport = {
-      async connect(receive, signal) {
+      async connect(receive, signal, onConnectionLost) {
+        connectionLost = onConnectionLost;
         signal.throwIfAborted();
 
         endpoint = receive;
@@ -144,6 +168,8 @@ async function fixture(t) {
         closes++;
 
         endpoints.delete(endpoint);
+
+        await behavior.close?.();
       }
     };
 
@@ -165,9 +191,14 @@ async function fixture(t) {
     return {
       engine,
       engineOptions,
+      createWorldSyncEngine,
+      isTransportOccupied,
+      acquireTransportOwnership,
+      releaseTransportOwnership,
       controller,
       sent,
       closes: () => closes,
+      disconnect: () => connectionLost?.(),
       snapshot: () => engine.getSnapshot()
     };
   }
@@ -407,7 +438,7 @@ test('One authorization cannot create multiple engines',
     const p = await f.participant('100');
 
     assert.throws(() =>
-      createWorldSyncEngine(p.engineOptions)
+      p.createWorldSyncEngine(p.engineOptions)
     );
   }
 );
@@ -473,5 +504,190 @@ test('Transport failure closes session authority',
     );
 
     assert.equal(p.closes(), 1);
+  }
+);
+
+test('Connection loss immediately invalidates World participation',
+  async t => {
+    const f = await fixture(t);
+    const p = await f.participant('100');
+
+    await p.engine.start(atlas);
+
+    p.disconnect();
+
+    assert.equal(p.snapshot().phase, 'failed');
+    assert.equal(p.snapshot().destination, null);
+    assert.equal(p.snapshot().travelers.length, 0);
+
+    assert.equal(
+      p.engineOptions.authorization.isActive(),
+      false
+    );
+
+    await p.engine.close();
+
+    assert.equal(p.closes(), 1);
+  }
+);
+
+test('Connection loss prevents subsequent occupancy publication',
+  async t => {
+    const f = await fixture(t);
+    const p = await f.participant('100');
+
+    await p.engine.start(atlas);
+
+    p.disconnect();
+
+    f.advance(20000);
+
+    await p.engine.pulse();
+
+    assert.equal(p.sent.length, 1);
+
+    assert.throws(() =>
+      p.engine.setDestination(personal)
+    );
+  }
+);
+
+test('World retains ownership until transport cleanup completes',
+  async t => {
+    const f = await fixture(t);
+
+    let complete;
+
+    const gate = new Promise(resolve => {
+      complete = resolve;
+    });
+
+    const p = await f.participant('100', {
+      close: () => gate
+    });
+
+    try {
+      await p.engine.start(atlas);
+
+      assert.equal(
+        p.isTransportOccupied(),
+        true
+      );
+
+      const closing = p.engine.close();
+
+      assert.equal(
+        p.isTransportOccupied(),
+        true
+      );
+
+      assert.throws(() =>
+        p.acquireTransportOwnership({}, 'tavern')
+      );
+
+      complete();
+
+      await closing;
+
+      assert.equal(
+        p.isTransportOccupied(),
+        false
+      );
+
+      const next = {};
+
+      p.acquireTransportOwnership(next, 'tavern');
+
+      assert.equal(
+        p.releaseTransportOwnership(next),
+        true
+      );
+    } finally {
+      complete();
+    }
+  }
+);
+
+test('Unconfirmed cleanup permanently retains ownership',
+  async t => {
+    const f = await fixture(t);
+
+    const p = await f.participant('100', {
+      close: async () => {
+        throw new Error('Synthetic cleanup failure');
+      }
+    });
+
+    await p.engine.start(atlas);
+
+    await assert.rejects(
+      () => p.engine.close(),
+      /Synthetic cleanup failure/
+    );
+
+    assert.equal(
+      p.isTransportOccupied(),
+      true
+    );
+
+    assert.equal(
+      p.snapshot().phase,
+      'failed'
+    );
+
+    assert.equal(
+      p.engineOptions.authorization.isActive(),
+      false
+    );
+
+    assert.throws(() =>
+      p.acquireTransportOwnership({}, 'tavern')
+    );
+
+    await assert.rejects(
+      () => p.engine.close(),
+      /Synthetic cleanup failure/
+    );
+
+    assert.equal(p.closes(), 1);
+  }
+);
+
+test('Existing Tavern ownership prevents World connection',
+  async t => {
+    const f = await fixture(t);
+
+    const p = await f.participant('100');
+
+    const tavern = {};
+
+    p.acquireTransportOwnership(
+      tavern,
+      'tavern'
+    );
+
+    try {
+      await assert.rejects(
+        () => p.engine.start(atlas),
+        /transport already occupied/
+      );
+
+      assert.equal(p.sent.length, 0);
+
+      assert.equal(
+        p.isTransportOccupied(),
+        true
+      );
+
+      assert.equal(
+        p.engineOptions.authorization.isActive(),
+        false
+      );
+    } finally {
+      assert.equal(
+        p.releaseTransportOwnership(tavern),
+        true
+      );
+    }
   }
 );

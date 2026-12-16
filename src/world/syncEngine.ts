@@ -1,3 +1,8 @@
+import {
+  acquireTransportOwnership,
+  releaseTransportOwnership
+} from '../network/transportOwnership';
+
 import type {
   WorldAuthorization
 } from './authorization';
@@ -38,7 +43,8 @@ export type WorldPhase =
 export interface WorldTransport {
   connect(
     receive: (payload: Uint8Array) => void,
-    signal: AbortSignal
+    signal: AbortSignal,
+    onConnectionLost?: () => void
   ): Promise<void>;
 
   send(
@@ -99,6 +105,9 @@ export function createWorldSyncEngine(
   let delivery: WorldDelivery | null = null;
   let sending = false;
   let closing: Promise<void> | null = null;
+
+  const owner = Object.freeze({});
+  let ownsTransport = false;
 
   let timer: ReturnType<typeof setInterval> | null = null;
 
@@ -188,9 +197,19 @@ export function createWorldSyncEngine(
     );
 
     closing = Promise.resolve()
-      .then(() => transport.close())
-      .catch(() => {
+      .then(async () => {
+        await transport.close();
+
+        if (ownsTransport) {
+          releaseTransportOwnership(owner);
+          ownsTransport = false;
+        }
+      })
+      .catch(error => {
         phase = 'failed';
+
+        // Retain ownership when cleanup is uncertain.
+        throw error;
       })
       .finally(notify);
 
@@ -200,7 +219,7 @@ export function createWorldSyncEngine(
   }
 
   function cancel(): void {
-    void finish('closed');
+    void finish('closed').catch(() => {});
   }
 
   function requireActive(): void {
@@ -310,6 +329,15 @@ export function createWorldSyncEngine(
 
     desired = snapshotDestination(destination);
 
+    try {
+      acquireTransportOwnership(owner, 'world');
+      ownsTransport = true;
+    } catch (error) {
+      authorization.dispose();
+      await finish('failed');
+      throw error;
+    }
+
     phase = 'connecting';
 
     notify();
@@ -345,7 +373,15 @@ export function createWorldSyncEngine(
             })
             .catch(() => {});
         },
-        lifetime.signal
+        lifetime.signal,
+        () => {
+          if (
+            phase === 'connecting' ||
+            phase === 'active'
+          ) {
+            void finish('failed').catch(() => {});
+          }
+        }
       );
 
       if (
@@ -359,7 +395,7 @@ export function createWorldSyncEngine(
       phase = 'active';
 
       timer = setInterval(() => {
-        void pulse();
+        void pulse().catch(() => {});
 
         // Refresh expiration-sensitive UI snapshots.
         notify();
@@ -385,7 +421,7 @@ export function createWorldSyncEngine(
     notify();
 
     // Unsent intermediate destinations are coalesced.
-    void pulse();
+    void pulse().catch(() => {});
   }
 
   async function leave():

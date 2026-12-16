@@ -146,7 +146,7 @@ async function start(
     isCurrent: () => !signal.aborted,
 
     transport: {
-      connect(receive, signal) {
+      connect(receive, signal, onConnectionLost) {
         return native.connect(payload => {
           receivedFrames++;
 
@@ -166,7 +166,7 @@ async function start(
           }
 
           receive(payload);
-        }, signal);
+        }, signal, onConnectionLost);
       },
 
       send: native.send,

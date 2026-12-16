@@ -436,3 +436,82 @@ export async function authorizeTavernWithWalletConnect(
     throw error;
   }
 }
+
+export async function authorizeWorldWithWalletConnect(
+  request: Parameters<
+    typeof import('../world/hypersnapAuthorization')
+      .authorizeHypersnapWorld
+  >[1],
+  onUri: (uri: string) => void
+) {
+  request.signal.throwIfAborted();
+
+  if (
+    request.publicDisclosureAccepted !== true ||
+    request.identity.network !== 'hypersnap' ||
+    request.sessionExpiresAt <= Date.now() ||
+    request.isCurrent() !== true
+  ) {
+    throw new Error('Invalid World authorization context');
+  }
+
+  const { authorizeHypersnapWorld } =
+    await (
+      import.meta.env.DEV
+        ? import('../world/hypersnapAuthorization')
+        : Promise.reject(
+            new Error('World authorization is experimental')
+          )
+    );
+
+  request.signal.throwIfAborted();
+
+  if (
+    request.isCurrent() !== true ||
+    request.sessionExpiresAt <= Date.now()
+  ) {
+    throw new Error('World authorization context changed');
+  }
+
+  let issued:
+    import('../world/authorization').WorldAuthorization
+    | undefined;
+
+  try {
+    const authorization = await withRestrictedWallet(
+      'personal_sign',
+      request.signal,
+      onUri,
+      async (wallet, approvalSignal) => {
+        const result = await authorizeHypersnapWorld(
+          wallet,
+          { ...request, approvalSignal }
+        );
+
+        issued = result;
+
+        if (approvalSignal.aborted) {
+          result.dispose();
+          approvalSignal.throwIfAborted();
+        }
+
+        return result;
+      }
+    );
+
+    request.signal.throwIfAborted();
+
+    if (
+      request.isCurrent() !== true ||
+      !authorization.isActive()
+    ) {
+      authorization.dispose();
+      throw new Error('World authorization context changed');
+    }
+
+    return authorization;
+  } catch (error) {
+    issued?.dispose();
+    throw error;
+  }
+}
