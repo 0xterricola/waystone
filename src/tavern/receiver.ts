@@ -1,4 +1,27 @@
 import {
+  verifyTavernPrivateKeyFrame,
+  PRIVATE_KEY_FRAME_DOMAIN
+} from './privateKeyFrame';
+
+import {
+  verifyTavernPrivateMessageFrame,
+  PRIVATE_MESSAGE_FRAME_DOMAIN
+} from './privateMessageFrame';
+
+import {
+  createPrivateKeyRegistry
+} from './privateKeyRegistry';
+
+import {
+  createPrivateInbox
+} from './privateInbox';
+
+import {
+  sameBinding,
+  type PrivateSessionBinding
+} from './privateKeys';
+
+import {
   verifyTavernConversationFrame,
   CONVERSATION_FRAME_DOMAIN
 } from './conversationFrame';
@@ -50,6 +73,16 @@ interface ReceiverOptions {
   readonly hypersnap?: VerifyOwnership;
   readonly farcaster?: VerifyOwnership;
   readonly maxInFlight?: number;
+
+  readonly privateSession?: {
+    readonly own: PrivateSessionBinding;
+
+    readonly cipher: Parameters<
+      typeof createPrivateInbox
+    >[0]['cipher'];
+
+    readonly isCurrent: () => boolean;
+  };
 }
 
 interface CacheEntry {
@@ -103,6 +136,52 @@ export function createTavernReceiver(
     createTavernConversationRegistry({ clock });
 
   const lifetime = new AbortController();
+  const peerKeys = createPrivateKeyRegistry({
+    clock
+  });
+
+  const privateSession = options.privateSession;
+
+  const own = privateSession
+    ? Object.freeze({...privateSession.own})
+    : null;
+
+  function getPrivatePeers() {
+    if (
+      !privateSession ||
+      !own ||
+      lifetime.signal.aborted ||
+      privateSession.isCurrent() !== true
+    ) return Object.freeze([]);
+
+    return Object.freeze(
+      peerKeys.getPeers().filter(peer =>
+        !sameBinding(peer, own) &&
+        registry.isSessionActive(peer)
+      )
+    );
+  }
+
+  function isPrivatePeerActive(
+    binding: PrivateSessionBinding
+  ): boolean {
+    return getPrivatePeers().some(peer =>
+      sameBinding(peer, binding)
+    );
+  }
+
+  const privateInbox =
+    privateSession && own
+      ? createPrivateInbox({
+          own,
+          cipher: privateSession.cipher,
+          signal: lifetime.signal,
+          clock,
+          isCurrent: privateSession.isCurrent,
+          isPeerActive: isPrivatePeerActive
+        })
+      : null;
+
   const cache = new Map<string, CacheEntry>();
   const pending = new Set<string>();
   const requests: number[] = [];
@@ -268,6 +347,94 @@ export function createTavernReceiver(
 
       if (
         Array.isArray(envelope) &&
+        envelope[0] === PRIVATE_KEY_FRAME_DOMAIN
+      ) {
+        if (
+          !privateSession ||
+          privateSession.isCurrent() !== true
+        ) return 'invalid';
+
+        const frame =
+          await verifyTavernPrivateKeyFrame(
+            snapshot,
+            verify,
+            signal,
+            clock
+          );
+
+        signal.throwIfAborted();
+
+        if (
+          privateSession.isCurrent() !== true
+        ) return 'closed';
+
+        if (clock() >= freshness) return 'expired';
+
+        // Presence is authoritative, including
+        // departures and exact credential binding.
+        if (
+          !registry.isSessionActive(frame.statement)
+        ) return 'binding-mismatch';
+
+        return peerKeys.apply(frame, freshness);
+      }
+
+      if (
+        Array.isArray(envelope) &&
+        envelope[0] === PRIVATE_MESSAGE_FRAME_DOMAIN
+      ) {
+        if (
+          !privateInbox ||
+          !own ||
+          !privateSession ||
+          privateSession.isCurrent() !== true
+        ) return 'invalid';
+
+        // Cheap routing prefilter. These fields
+        // remain untrusted until verified below.
+        const statement = envelope[3];
+
+        if (
+          !Array.isArray(statement) ||
+          !Array.isArray(statement[5]) ||
+          statement[5].length !== 5
+        ) return 'invalid';
+
+        const recipient = statement[5];
+
+        if (
+          recipient[0] !== own.network ||
+          recipient[1] !== own.fid ||
+          recipient[2] !== own.joinId ||
+          recipient[3] !== own.credentialDigest ||
+          recipient[4] !== own.encryptionPublicKey
+        ) return 'binding-mismatch';
+
+        const frame =
+          await verifyTavernPrivateMessageFrame(
+            snapshot,
+            verify,
+            signal,
+            clock,
+            own
+          );
+
+        signal.throwIfAborted();
+
+        if (clock() >= freshness) return 'expired';
+
+        return await privateInbox.receive(
+          frame,
+          Math.min(
+            freshness,
+            clock() + 10000
+          ),
+          signal
+        );
+      }
+
+      if (
+        Array.isArray(envelope) &&
         envelope[0] === CONVERSATION_FRAME_DOMAIN
       ) {
         const frame = await verifyTavernConversationFrame(
@@ -295,7 +462,18 @@ export function createTavernReceiver(
 
       if (clock() >= freshness) return 'expired';
 
-      return registry.apply(frame, freshness);
+      const outcome = registry.apply(
+        frame, freshness
+      );
+
+      if (
+        outcome === 'accepted' &&
+        frame.statement.kind === 'leave'
+      ) {
+        peerKeys.depart(frame.credential);
+      }
+
+      return outcome;
     } catch (error) {
       if (closed) return 'closed';
 
@@ -317,12 +495,19 @@ export function createTavernReceiver(
     requests.length = 0;
     registry.close();
     conversations.close();
+    peerKeys.close();
+    privateInbox?.close();
   }
 
   return Object.freeze({
     receive,
     getPlayers: registry.getPlayers,
     getMessages: conversations.getMessages,
+    getPrivatePeers,
+    isPrivatePeerActive,
+    getPrivateMessages: () =>
+      privateInbox?.getMessages() ??
+        Object.freeze([]),
     close
   });
 }

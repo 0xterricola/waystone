@@ -8,7 +8,11 @@ import { createTavernPresenceEngine } from '../../src/tavern/presenceEngine';
 import { createLogosBackend } from '../../src/tavern/logosBackend';
 import { resolveLogosExperiment } from '../../src/tavern/logosExperiment';
 
-async function createParticipant(fid: string, address: string) {
+async function createParticipant(
+  fid: string,
+  address: string,
+  enablePrivate = false
+) {
   const config = resolveLogosExperiment(
     import.meta.env.DEV,
     address
@@ -53,6 +57,7 @@ async function createParticipant(fid: string, address: string) {
 
   return createTavernPresenceEngine({
     authorization,
+    enablePrivate,
     backend: createLogosBackend(config),
     signal: controller.signal,
     isCurrent: () => !controller.signal.aborted,
@@ -69,10 +74,18 @@ let engine: Awaited<
 
 Object.assign(window, {
   logosPresence: {
-    async start(fid: string, address: string) {
+    async start(
+      fid: string,
+      address: string,
+      enablePrivate = false
+    ) {
       if (engine) throw Error('Already initialized');
 
-      engine = await createParticipant(fid, address);
+      engine = await createParticipant(
+        fid,
+        address,
+        enablePrivate
+      );
       await engine.start();
 
       return engine.getSnapshot();
@@ -86,6 +99,27 @@ Object.assign(window, {
       if (!engine) throw Error('Not initialized');
 
       return engine.sendConversation(text);
+    },
+
+    async sendPrivate(
+      joinId: string,
+      text: string
+    ) {
+      if (!engine) throw Error('Not initialized');
+
+      const peer = engine.getSnapshot()
+        .privatePeers.find(
+          candidate => candidate.joinId === joinId
+        );
+
+      if (!peer) {
+        throw Error('Authenticated private recipient unavailable');
+      }
+
+      return engine.sendPrivateConversation(
+        peer,
+        text
+      );
     },
 
     async leave() {

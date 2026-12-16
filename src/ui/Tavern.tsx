@@ -27,6 +27,9 @@ import type {
 
 import TavernConversation from './TavernConversation';
 
+import TavernPrivateConversation
+  from './TavernPrivateConversation';
+
 import {
   TravelerProfileProvider,
   TravelerProfileLabel
@@ -78,6 +81,7 @@ interface Props {
 
 interface Visit {
   readonly session: Session;
+  readonly privateEnabled: boolean;
   readonly controller: AbortController;
   engine?: Engine;
   closing?: Promise<void>;
@@ -114,6 +118,9 @@ export default function Tavern({
     useState<IdentityNetwork | null>(null);
 
   const [stage, setStage] = useState<Stage>('lobby');
+
+  const [enablePrivate, setEnablePrivate] =
+    useState(false);
 
   const [qr, setQr] = useState('');
   const [approvalUrl, setApprovalUrl] = useState('');
@@ -248,6 +255,9 @@ export default function Tavern({
 
     const visit: Visit = {
       session,
+      privateEnabled:
+        import.meta.env.DEV &&
+        enablePrivate,
       controller: new AbortController()
     };
 
@@ -398,6 +408,7 @@ export default function Tavern({
       const engine =
         engineModule.createTavernPresenceEngine({
           authorization,
+          enablePrivate: visit.privateEnabled,
           backend,
           signal: visit.controller.signal,
           isCurrent: () => isCurrent(visit),
@@ -467,6 +478,35 @@ export default function Tavern({
 
     const result =
       await visit.engine.sendConversation(text);
+
+    requireCurrent(visit);
+
+    return result;
+  }
+
+  async function sendPrivateConversation(
+    recipient: Parameters<
+      Engine['sendPrivateConversation']
+    >[0],
+    text: string
+  ) {
+    const visit = visitRef.current;
+
+    if (
+      !visit?.engine ||
+      !visit.privateEnabled ||
+      stage !== 'active'
+    ) {
+      throw new Error('Private conversation unavailable');
+    }
+
+    requireCurrent(visit);
+
+    const result =
+      await visit.engine.sendPrivateConversation(
+        recipient,
+        text
+      );
 
     requireCurrent(visit);
 
@@ -616,6 +656,26 @@ export default function Tavern({
                 social-feed publishing permissions.
               </p>
 
+              {import.meta.env.DEV && (
+                <label className="tavern-private-optin">
+                  <input
+                    type="checkbox"
+                    checked={enablePrivate}
+                    onChange={event =>
+                      setEnablePrivate(
+                        event.currentTarget.checked
+                      )
+                    }
+                  />
+
+                  <span>
+                    Enable experimental private conversations.
+                    Your session encryption public key will
+                    be announced to other travelers.
+                  </span>
+                </label>
+              )}
+
               {selected === 'farcaster' ? (
                 <button
                   data-tavern-focus="primary"
@@ -718,10 +778,20 @@ export default function Tavern({
           </small>
 
           {snapshot?.phase === 'active' && (
-            <TavernConversation
-              snapshot={snapshot}
-              send={sendConversation}
-            />
+            <>
+              <TavernConversation
+                snapshot={snapshot}
+                send={sendConversation}
+              />
+
+              {import.meta.env.DEV &&
+                visitRef.current?.privateEnabled && (
+                  <TavernPrivateConversation
+                    snapshot={snapshot}
+                    send={sendPrivateConversation}
+                  />
+                )}
+            </>
           )}
         </TravelerProfileProvider>
       )}

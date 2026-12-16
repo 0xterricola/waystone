@@ -287,3 +287,51 @@
   outline: 2px solid var(--ws-focus);
   outline-offset: 3px;
 }
+
+.tavern-private {
+  border-style: dashed;
+}
+
+.tavern-private-optin {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  line-height: 1.5;
+}
+
+.tavern-private-optin input {
+  flex: none;
+  margin-top: 0.25rem;
+}
+
+.tavern-private select {
+  width: 100%;
+  min-width: 0;
+  padding: 0.6rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+  color-scheme: dark;
+}
+
+.tavern-private select:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.tavern-private-peer {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.tavern-private small {
+  overflow-wrap: anywhere;
+}
+
+.tavern-private textarea:disabled,
+.tavern-private select:disabled {
+  opacity: 0.55;
+}

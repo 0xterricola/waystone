@@ -565,3 +565,681 @@ test('Closed engine rejects further conversation publication', async t => {
   assert.deepEqual(h.engine.getSnapshot().messages, []);
   assert.equal(h.auth.isActive(), false);
 });
+
+async function privateEngineMesh(t) {
+  let time = now;
+
+  const clock = () => time;
+  const ownership = async c => c;
+
+  const participants = [];
+
+  async function create(
+    fid,
+    network = 'hypersnap'
+  ) {
+    const controller = new AbortController();
+
+    const key = await createSessionKey();
+
+    const bytes = encodeTavernCredential({
+      network,
+      fid,
+      publicKey: key.publicKey,
+      joinId: key.challenge,
+      issuedAt: clock(),
+      expiresAt: clock() + 180000,
+      proof: network === 'hypersnap'
+        ? '0x' + 'ab'.repeat(20)
+        : 'Synthetic SIWF',
+      signature: '0x' + 'cd'.repeat(65)
+    }, clock());
+
+    const credential =
+      await verifyTavernCredential(
+        bytes,
+        ownership,
+        controller.signal,
+        clock
+      );
+
+    const auth = createTavernAuthorization(
+      credential,
+      key.privateKey,
+      bytes,
+      {
+        signal: controller.signal,
+        isCurrent: () =>
+          !controller.signal.aborted,
+        clock
+      }
+    );
+
+    const sent = [];
+
+    let inbound;
+    let delivery = 'accepted';
+    let sendHook;
+
+    const engine = createTavernPresenceEngine({
+      authorization: auth,
+      enablePrivate: true,
+      signal: controller.signal,
+      isCurrent: () =>
+        !controller.signal.aborted,
+      clock,
+
+      receiverOptions: {
+        hypersnap: ownership,
+        farcaster: ownership
+      },
+
+      schedulePulse: () => () => {},
+
+      backend: {
+        async open(signal, receive) {
+          signal.throwIfAborted();
+
+          inbound = receive;
+
+          return {
+            async send(payload, signal) {
+              signal.throwIfAborted();
+
+              sent.push(new Uint8Array(payload));
+
+              if (sendHook) await sendHook();
+
+              signal.throwIfAborted();
+
+              return delivery;
+            },
+
+            async close() {}
+          };
+        }
+      }
+    });
+
+    const participant = {
+      engine,
+      auth,
+      sent,
+      controller,
+      receive: payload => inbound(payload),
+      snapshot: () => engine.getSnapshot(),
+
+      setDelivery(value) {
+        delivery = value;
+      },
+
+      beforeSend(callback) {
+        sendHook = callback;
+      }
+    };
+
+    participants.push(participant);
+
+    await engine.start();
+
+    return participant;
+  }
+
+  async function waitFor(predicate) {
+    const deadline = Date.now() + 2000;
+
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+
+      await new Promise(resolve =>
+        setTimeout(resolve, 5)
+      );
+    }
+
+    assert.fail('Private engine state not observed');
+  }
+
+  async function introduce(
+    sender,
+    recipient,
+    offset = 0
+  ) {
+    recipient.receive(sender.sent[offset]);
+
+    await waitFor(() =>
+      recipient.snapshot().players.some(
+        player =>
+          player.network ===
+            sender.auth.credential.network &&
+          player.fid ===
+            sender.auth.credential.fid
+      )
+    );
+
+    recipient.receive(sender.sent[offset + 1]);
+
+    await waitFor(() =>
+      recipient.snapshot().privatePeers.some(
+        peer =>
+          peer.joinId ===
+            sender.auth.credential.joinId
+      )
+    );
+  }
+
+  function target(sender, recipient) {
+    const binding = sender.snapshot()
+      .privatePeers.find(peer =>
+        peer.network ===
+          recipient.auth.credential.network &&
+        peer.fid ===
+          recipient.auth.credential.fid &&
+        peer.joinId ===
+          recipient.auth.credential.joinId
+      );
+
+    assert.ok(binding, 'Authenticated recipient unavailable');
+
+    return binding;
+  }
+
+  t.after(async () => {
+    for (const participant of participants) {
+      participant.controller.abort();
+
+      await participant.engine.close();
+    }
+  });
+
+  return {
+    create,
+    introduce,
+    target,
+    waitFor,
+
+    advance(milliseconds) {
+      time += milliseconds;
+    }
+  };
+}
+
+test('Private engines exchange authenticated ciphertext in both directions',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+    const c = await mesh.create('21026');
+
+    for (const sender of [a, b, c]) {
+      for (const recipient of [a, b, c]) {
+        if (sender !== recipient) {
+          await mesh.introduce(sender, recipient);
+        }
+      }
+    }
+
+    for (const p of [a, b, c]) {
+      assert.equal(p.sent.length, 2);
+      assert.equal(p.snapshot().privateReady, true);
+      assert.equal(p.snapshot().privatePeers.length, 2);
+    }
+
+    const secret = 'Private A to B';
+
+    assert.equal(
+      await a.engine.sendPrivateConversation(
+        mesh.target(a, b),
+        secret
+      ),
+      'accepted'
+    );
+
+    const frame = a.sent[2];
+
+    const wire = new TextDecoder().decode(frame);
+
+    assert.equal(wire.includes(secret), false);
+
+    assert.equal(
+      JSON.parse(wire)[0],
+      'waystone:tavern:private:message-frame'
+    );
+
+    b.receive(frame);
+    c.receive(frame);
+
+    // Sender echo cannot create duplicate history.
+    a.receive(frame);
+
+    await mesh.waitFor(() =>
+      b.snapshot().privateMessages.length === 1
+    );
+
+    assert.equal(
+      b.snapshot().privateMessages[0].text,
+      secret
+    );
+
+    assert.equal(
+      a.snapshot().privateMessages[0].text,
+      secret
+    );
+
+    assert.equal(
+      await b.engine.sendPrivateConversation(
+        mesh.target(b, a),
+        'Private B to A'
+      ),
+      'accepted'
+    );
+
+    a.receive(b.sent[2]);
+    c.receive(b.sent[2]);
+
+    await mesh.waitFor(() =>
+      a.snapshot().privateMessages.length === 2
+    );
+
+    assert.deepEqual(
+      new Set(
+        a.snapshot().privateMessages.map(m => m.text)
+      ),
+      new Set([secret, 'Private B to A'])
+    );
+
+    // Replay and public conversation separation.
+    b.receive(frame);
+
+    assert.equal(
+      b.snapshot().privateMessages.length,
+      2
+    );
+
+    assert.equal(
+      a.snapshot().privateMessages.length,
+      2
+    );
+
+    assert.deepEqual(
+      c.snapshot().privateMessages,
+      []
+    );
+
+    for (const p of [a, b, c]) {
+      assert.deepEqual(p.snapshot().messages, []);
+    }
+  }
+);
+
+test('Private engine rejects substituted recipient bindings',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+    const c = await mesh.create('21026');
+
+    await mesh.introduce(b, a);
+    await mesh.introduce(c, a);
+
+    const recipient = mesh.target(a, b);
+
+    for (const change of [
+      {fid: '42'},
+      {network: 'farcaster'},
+      {joinId: c.auth.credential.joinId},
+      {credentialDigest: 'aa'.repeat(32)},
+      {
+        encryptionPublicKey:
+          mesh.target(a, c).encryptionPublicKey
+      }
+    ]) {
+      await assert.rejects(() =>
+        a.engine.sendPrivateConversation(
+          {...recipient, ...change},
+          'Must not transmit'
+        )
+      );
+    }
+
+    assert.equal(a.sent.length, 2);
+    assert.deepEqual(
+      a.snapshot().privateMessages,
+      []
+    );
+
+    assert.equal(
+      a.snapshot().privateReady,
+      true
+    );
+  }
+);
+
+test('Ambiguous private submission is never retried or reused',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+
+    await mesh.introduce(b, a);
+
+    const recipient = mesh.target(a, b);
+
+    a.setDelivery('unknown');
+
+    assert.equal(
+      await a.engine.sendPrivateConversation(
+        recipient,
+        'Ambiguous submission'
+      ),
+      'unknown'
+    );
+
+    assert.equal(a.sent.length, 3);
+
+    assert.equal(
+      a.snapshot().privateDelivery,
+      'unknown'
+    );
+
+    assert.deepEqual(
+      a.snapshot().privateMessages,
+      []
+    );
+
+    a.setDelivery('accepted');
+
+    assert.equal(
+      await a.engine.sendPrivateConversation(
+        recipient,
+        'Explicit next message'
+      ),
+      'accepted'
+    );
+
+    assert.equal(a.sent.length, 4);
+
+    const sequences = a.sent.slice(2).map(
+      frame => JSON.parse(
+        new TextDecoder().decode(frame)
+      )[3][7]
+    );
+
+    assert.deepEqual(sequences, [0, 1]);
+
+    assert.equal(
+      a.snapshot().privateMessages.length,
+      1
+    );
+  }
+);
+
+test('Private submission excludes public sends and heartbeat',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+
+    await mesh.introduce(b, a);
+
+    const recipient = mesh.target(a, b);
+
+    let release;
+    let entered;
+
+    const gate = new Promise(resolve => {
+      release = resolve;
+    });
+
+    const started = new Promise(resolve => {
+      entered = resolve;
+    });
+
+    a.beforeSend(async () => {
+      entered();
+      await gate;
+    });
+
+    const pending =
+      a.engine.sendPrivateConversation(
+        recipient,
+        'Serialized private message'
+      );
+
+    try {
+      await Promise.race([
+        started,
+        pending.then(() => {
+          assert.fail('Submission did not block');
+        })
+      ]);
+
+      assert.equal(a.snapshot().sending, true);
+
+      await assert.rejects(() =>
+        a.engine.sendPrivateConversation(
+          recipient,
+          'Concurrent private message'
+        )
+      );
+
+      await assert.rejects(() =>
+        a.engine.sendConversation(
+          'Concurrent public message'
+        )
+      );
+
+      await a.engine.pulse();
+
+      assert.equal(a.sent.length, 3);
+    } finally {
+      release();
+    }
+
+    assert.equal(await pending, 'accepted');
+
+    assert.equal(a.snapshot().sending, false);
+  }
+);
+
+test('Heartbeat refresh preserves the ephemeral encryption key',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+
+    const original =
+      a.snapshot().privateIdentity;
+
+    mesh.advance(20000);
+
+    await a.engine.pulse();
+
+    assert.equal(a.sent.length, 4);
+
+    const initial = JSON.parse(
+      new TextDecoder().decode(a.sent[1])
+    );
+
+    const refreshed = JSON.parse(
+      new TextDecoder().decode(a.sent[3])
+    );
+
+    assert.equal(initial[3][9], refreshed[3][9]);
+
+    assert.ok(
+      refreshed[3][10] > initial[3][10]
+    );
+
+    assert.deepEqual(
+      a.snapshot().privateIdentity,
+      original
+    );
+
+    assert.equal(
+      a.snapshot().privateReady,
+      true
+    );
+  }
+);
+
+test('Accepted departure invalidates selected private recipient',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+
+    await mesh.introduce(b, a);
+
+    const recipient = mesh.target(a, b);
+
+    assert.equal(
+      await b.engine.leave(),
+      'accepted'
+    );
+
+    a.receive(b.sent[2]);
+
+    await mesh.waitFor(() =>
+      a.snapshot().privatePeers.length === 0
+    );
+
+    await assert.rejects(() =>
+      a.engine.sendPrivateConversation(
+        recipient,
+        'Departed recipient'
+      )
+    );
+
+    assert.equal(a.sent.length, 2);
+
+    // A delayed key announcement cannot revive
+    // an authenticated departed session.
+    a.receive(b.sent[1]);
+
+    assert.deepEqual(
+      a.snapshot().privatePeers,
+      []
+    );
+
+    assert.equal(b.snapshot().privateReady, false);
+    assert.equal(b.snapshot().privateIdentity, null);
+  }
+);
+
+test('Expired peer announcements disable private transmission',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+
+    await mesh.introduce(b, a);
+
+    const recipient = mesh.target(a, b);
+
+    mesh.advance(60000);
+
+    await a.engine.pulse();
+
+    assert.equal(
+      a.snapshot().privateReady,
+      true
+    );
+
+    assert.deepEqual(
+      a.snapshot().privatePeers,
+      []
+    );
+
+    await assert.rejects(() =>
+      a.engine.sendPrivateConversation(
+        recipient,
+        'Expired recipient'
+      )
+    );
+
+    assert.equal(a.sent.length, 4);
+  }
+);
+
+test('Closing private engine clears plaintext and key eligibility',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const a = await mesh.create('21024');
+    const b = await mesh.create('21025');
+
+    await mesh.introduce(b, a);
+
+    const recipient = mesh.target(a, b);
+
+    await a.engine.sendPrivateConversation(
+      recipient,
+      'Memory-only plaintext'
+    );
+
+    assert.equal(
+      a.snapshot().privateMessages.length,
+      1
+    );
+
+    await a.engine.close();
+
+    const snapshot = a.snapshot();
+
+    assert.equal(snapshot.privateReady, false);
+    assert.equal(snapshot.privateIdentity, null);
+    assert.deepEqual(snapshot.privatePeers, []);
+    assert.deepEqual(snapshot.privateMessages, []);
+
+    await assert.rejects(() =>
+      a.engine.sendPrivateConversation(
+        recipient,
+        'Closed engine'
+      )
+    );
+  }
+);
+
+test('Re-entering Tavern cannot reuse a previous private session',
+  async t => {
+    const mesh = await privateEngineMesh(t);
+
+    const first = await mesh.create('21024');
+
+    const original =
+      first.snapshot().privateIdentity;
+
+    await first.engine.close();
+
+    const second = await mesh.create('21024');
+
+    const replacement =
+      second.snapshot().privateIdentity;
+
+    assert.notEqual(
+      replacement.joinId,
+      original.joinId
+    );
+
+    assert.notEqual(
+      replacement.encryptionPublicKey,
+      original.encryptionPublicKey
+    );
+
+    assert.notEqual(
+      replacement.credentialDigest,
+      original.credentialDigest
+    );
+
+    assert.deepEqual(
+      second.snapshot().privateMessages,
+      []
+    );
+  }
+);

@@ -55,6 +55,8 @@ function App() {
           copyCredentialBytes: () => new Uint8Array(),
           signPresence: async () => new Uint8Array(),
           signConversation: async () => new Uint8Array(),
+          signPrivateKey: async () => new Uint8Array(),
+    signPrivateMessage: async () => new Uint8Array(),
           isActive: () => true,
           dispose: () => {
             state.disposed++;

@@ -237,6 +237,33 @@ export function createTavernPlayerRegistry(
     );
   }
 
+  function isSessionActive(binding: {
+    readonly network: IdentityNetwork;
+    readonly fid: string;
+    readonly joinId: string;
+    readonly credentialDigest: string;
+  }): boolean {
+    if (closed) return false;
+
+    const now = currentTime();
+
+    prune(now);
+
+    const key =
+      `${identityId(binding)}:${binding.joinId}`;
+
+    const session = sessions.get(key);
+
+    return (
+      session !== undefined &&
+      !session.departed &&
+      session.expiresAt > now &&
+      session.credentialExpiresAt > now &&
+      session.credentialDigest ===
+        binding.credentialDigest
+    );
+  }
+
   function getTrackedSessionCount(): number {
     if (closed) return 0;
 
@@ -253,6 +280,7 @@ export function createTavernPlayerRegistry(
   return Object.freeze({
     apply,
     getPlayers,
+    isSessionActive,
     getTrackedSessionCount,
     close
   });

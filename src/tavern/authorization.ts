@@ -1,4 +1,25 @@
 import {
+  signPrivateMessageStatement,
+  verifyAuthenticatedPrivateMessage
+} from './privateMessageStatement';
+
+import {
+  privateMessageAssociatedData,
+  validatePrivateCiphertext,
+  type EncryptedPrivateMessage
+} from './privateCipher';
+
+import {
+  signPrivateKeyStatement,
+  verifyAuthenticatedPrivateKey,
+  PRIVATE_KEY_TTL
+} from './privateKeyStatement';
+
+import {
+  importEncryptionPublicKey
+} from './privateKeys';
+
+import {
   verifyAuthenticatedPresence,
   verifyAuthenticatedConversation,
   isVerifiedTavernCredential,
@@ -28,6 +49,14 @@ export interface TavernAuthorization {
   signPresence(kind: PresenceKind): Promise<Uint8Array>;
 
   signConversation(text: string): Promise<Uint8Array>;
+
+  signPrivateKey(
+    encryptionPublicKey: string
+  ): Promise<Uint8Array>;
+
+  signPrivateMessage(
+    message: EncryptedPrivateMessage
+  ): Promise<Uint8Array>;
 
   isActive(): boolean;
 
@@ -75,14 +104,17 @@ export function createTavernAuthorization(
   let key: CryptoKey | null = privateKey;
   let sequence = 0;
   let conversationSequence = 0;
+  let highestPrivateSequence = -1;
   let disposed = false;
   let signing = false;
+  let announcedEncryptionKey: string | null = null;
 
   function dispose(): void {
     if (disposed) return;
 
     disposed = true;
     key = null;
+    announcedEncryptionKey = null;
 
     bytes.fill(0);
 
@@ -269,11 +301,148 @@ export function createTavernAuthorization(
     }
   }
 
+  async function signPrivateKey(
+    encryptionPublicKey: string
+  ): Promise<Uint8Array> {
+    requireCurrent();
+
+    await importEncryptionPublicKey(
+      encryptionPublicKey
+    );
+
+    const issuedAt = requireCurrent();
+
+    if (
+      signing ||
+      !key ||
+      sequence === 0 ||
+      encryptionPublicKey === credential.publicKey ||
+      (
+        announcedEncryptionKey !== null &&
+        announcedEncryptionKey !== encryptionPublicKey
+      )
+    ) {
+      throw new Error('Private key announcement unavailable');
+    }
+
+    signing = true;
+
+    try {
+      const payload = await signPrivateKeyStatement({
+        network: credential.network,
+        fid: credential.fid,
+        publicKey: credential.publicKey,
+        credentialDigest: credential.credentialDigest,
+        joinId: credential.joinId,
+        encryptionPublicKey,
+        issuedAt,
+        expiresAt: Math.min(
+          issuedAt + PRIVATE_KEY_TTL,
+          credential.expiresAt
+        )
+      }, key, issuedAt);
+
+      requireCurrent();
+
+      await verifyAuthenticatedPrivateKey(
+        payload,
+        credential,
+        lifetime.signal,
+        clock
+      );
+
+      requireCurrent();
+
+      announcedEncryptionKey = encryptionPublicKey;
+
+      return payload;
+    } catch (error) {
+      dispose();
+      throw error;
+    } finally {
+      signing = false;
+    }
+  }
+
+  async function signPrivateMessage(
+    message: EncryptedPrivateMessage
+  ): Promise<Uint8Array> {
+    const now = requireCurrent();
+
+    const stable = Object.freeze({
+      sender: Object.freeze({
+        ...message.sender
+      }),
+      recipient: Object.freeze({
+        ...message.recipient
+      }),
+      sequence: message.sequence,
+      issuedAt: message.issuedAt,
+      expiresAt: message.expiresAt,
+      ciphertext: message.ciphertext,
+      publicKey: credential.publicKey
+    });
+
+    privateMessageAssociatedData(stable, now);
+    validatePrivateCiphertext(stable.ciphertext);
+
+    if (
+      signing ||
+      !key ||
+      sequence === 0 ||
+      announcedEncryptionKey === null ||
+      stable.sender.network !== credential.network ||
+      stable.sender.fid !== credential.fid ||
+      stable.sender.joinId !== credential.joinId ||
+      stable.sender.credentialDigest !==
+        credential.credentialDigest ||
+      stable.sender.encryptionPublicKey !==
+        announcedEncryptionKey ||
+      stable.issuedAt < credential.issuedAt ||
+      stable.expiresAt > credential.expiresAt ||
+      stable.sequence <= highestPrivateSequence
+    ) {
+      throw new Error('Private message signing unavailable');
+    }
+
+    highestPrivateSequence = stable.sequence;
+    signing = true;
+
+    try {
+      const payload =
+        await signPrivateMessageStatement(
+          stable,
+          key,
+          now
+        );
+
+      requireCurrent();
+
+      await verifyAuthenticatedPrivateMessage(
+        payload,
+        credential,
+        lifetime.signal,
+        clock
+      );
+
+      requireCurrent();
+
+      return payload;
+    } catch (error) {
+      dispose();
+      throw error;
+    } finally {
+      signing = false;
+    }
+  }
+
   return Object.freeze({
     credential,
     copyCredentialBytes,
     signPresence,
     signConversation,
+    signPrivateKey,
+    signPrivateMessage,
     isActive,
     dispose
   });
